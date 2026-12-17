@@ -15,6 +15,9 @@ Kindle boots, works in all four orientations, and needs no app or account.
   [Open-Meteo](https://open-meteo.com) (free, no API key).
 - **Air quality**: AQI on the US (EPA) or Indian (CPCB) scale, plus PM2.5.
 - **Calendar**: the current month with today highlighted.
+- **Holidays** (optional): a dot under each public holiday and a line for the next
+  one ("Diwali · Fri 29 Oct · in 5 days"). An Indian list is included; any list is
+  a plain text file.
 - **Long press** anywhere to rotate the screen a quarter turn; **three quick taps**
   to exit back to the normal Kindle.
 - Starts automatically at boot. The screen only redraws what changed: the time once a
@@ -83,6 +86,11 @@ Now you can turn airplane mode off and connect to Wi-Fi.
    - `LAT` and `LON`, your location for the weather (from any map app)
    - `AQI_SCALE`: `us`, `india` or `off`
    - `H24`: `1` for a 24-hour clock
+   - `HOLIDAYS`: `india` to show Indian public holidays, or `off`. Lists live in
+     `clock/holidays/` (one `YYYY-MM-DD Name` per line), so you can add your own
+     dates or a list for another country, e.g. `holidays/uk.txt` with `HOLIDAYS=uk`.
+     The Indian list holds the central government's gazetted holidays and needs a
+     new year's dates once a year; the clock says when it has run out.
 3. With the Kindle connected by USB, create a folder called `extensions` in its
    top-level folder (if there isn't one), and copy the whole `clock` folder into it,
    so you have `extensions/clock/bin`, `extensions/clock/fonts` and so on.

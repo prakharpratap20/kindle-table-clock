@@ -8,6 +8,7 @@
 TZ="UTC0"; LAT=51.51; LON=-0.13         # time zone and weather location
 AQI_SCALE=us                             # india | us | off
 H24=0                                    # 1 = 24-hour clock
+HOLIDAYS=off                             # a list in holidays/ (e.g. india), or off
 WEATHER_EVERY=900                        # seconds between weather checks
 FLASH_EVERY=30                           # full flashing refresh every N minutes
 LONGPRESS=900                            # ms a press must last to rotate
@@ -79,9 +80,12 @@ layout() {
     R1=800                                         # divider
     CELL=140; CX=$(( (W - 7 * CELL) / 2 ))         # calendar, centred, full width
     CHEAD=835; CHPX=52; CDOW=910; CDPX=40; CROW=965; CRH=80; CNPX=60; TODAY=72
-    top=$(( TTOP + TP * 166 / 1000 )); bot=$(( CROW + ROWS * CRH - (CRH - CNPX) / 2 - 14 ))
+    bot=$(( CROW + ROWS * CRH - (CRH - CNPX) / 2 - 14 ))
+    HPX=40; HTOP=$(( CROW + ROWS * CRH + 22 ))      # next-holiday line
+    [ -f "$HOLFILE" ] && bot=$(( HTOP + HPX * 3 / 4 ))
+    top=$(( TTOP + TP * 166 / 1000 ))
     d=$(( (H - (bot - top)) / 2 - top ))
-    for v in TTOP DTOP WTOP WDTOP ATOP R1 CHEAD CDOW CROW; do eval "$v=\$(( $v + d ))"; done
+    for v in TTOP DTOP WTOP WDTOP ATOP R1 CHEAD CDOW CROW HTOP; do eval "$v=\$(( $v + d ))"; done
   else
     TL=0; TR=$(( W / 2 ))
     TP=420; TTOP=0; DTOP=345; DPX=48
@@ -92,9 +96,12 @@ layout() {
     top=$(( TTOP + TP * 166 / 1000 )); bot=$(( ATOP + WDPX * 3 / 4 ))
     d=$(( (H - (bot - top)) / 2 - top ))
     for v in TTOP DTOP WTOP WDTOP ATOP; do eval "$v=\$(( $v + d ))"; done
-    top=$(( CHEAD + CHPX * 17 / 100 )); bot=$(( CROW + ROWS * CRH - (CRH - CNPX) / 2 - 9 ))
+    bot=$(( CROW + ROWS * CRH - (CRH - CNPX) / 2 - 9 ))
+    HPX=36; HTOP=$(( CROW + ROWS * CRH + 18 ))
+    [ -f "$HOLFILE" ] && bot=$(( HTOP + HPX * 3 / 4 ))
+    top=$(( CHEAD + CHPX * 17 / 100 ))
     d=$(( (H - (bot - top)) / 2 - top ))
-    for v in CHEAD CDOW CROW; do eval "$v=\$(( $v + d ))"; done
+    for v in CHEAD CDOW CROW HTOP; do eval "$v=\$(( $v + d ))"; done
   fi
 }
 center() { echo $(( TL + (TR - TL) / 2 )); }
@@ -219,6 +226,30 @@ mdays() {
     *) if [ $(($1 % 4)) -eq 0 ] && { [ $(($1 % 100)) -ne 0 ] || [ $(($1 % 400)) -eq 0 ]; }; then echo 29; else echo 28; fi;;
   esac
 }
+# ---- Holidays (a dot under each one, and a line for the next) ----------------------
+HOLFILE=$DIR/holidays/$HOLIDAYS.txt
+jdn() { # day number for Y M D, for counting the days between dates
+  _a=$(( (14 - $2) / 12 )); _y=$(( $1 + 4800 - _a )); _m=$(( $2 + 12 * _a - 3 ))
+  echo $(( $3 + (153 * _m + 2) / 5 + 365 * _y + _y / 4 - _y / 100 + _y / 400 - 32045 ))
+}
+is_holiday() { grep -q "^$(printf '%04d-%02d-%02d' "$1" "$2" "$3") " "$HOLFILE"; }
+draw_holiday() {
+  k=$(printf '%04d-%02d-%02d' "$Y" "$M" "$D")
+  line=$(grep '^[0-9]' "$HOLFILE" | sort | awk -v k="$k" '$1 >= k { print; exit }')
+  if [ -z "$line" ]; then
+    t="Holiday list needs updating"
+  else
+    hd=${line%% *}; name=${line#* }
+    hy=${hd%%-*}; hm=${hd#*-}; hm=$(num "${hm%-*}"); hdd=$(num "${hd##*-}")
+    n=$(( $(jdn "$hy" "$hm" "$hdd") - $(jdn "$Y" "$M" "$D") ))
+    wd=$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$hy" "$hm" "$hdd") + 1 )))
+    mn=$(echo "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec" | cut -d' ' -f"$hm")
+    case $n in 0) t="Today  ·  $name";; 1) t="Tomorrow  ·  $name";;
+      *) t="$name  ·  $wd $hdd $mn  ·  in $n days";; esac
+  fi
+  txt "$MED" "$HPX" "$HTOP" "$CX" $(( W - CX - CELL * 7 )) c "$t"
+}
+
 draw_calendar() {
   Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
   cw=$(( CELL * 7 ))
@@ -240,9 +271,12 @@ draw_calendar() {
       img "$DIR/fonts/today/$ORIENT-$d.png" $(( x + (CELL - s) / 2 )) $(( y + (CRH - s) / 2 ))
     else
       txt "$REG" "$px" "$ty" "$x" $(( W - x - CELL )) c "$d"
+      [ -f "$HOLFILE" ] && is_holiday "$Y" "$M" "$d" &&
+        box $(( y + CRH / 2 + CNPX / 2 + 8 )) $(( x + CELL / 2 - 4 )) 8 8 BLACK
     fi
     d=$((d + 1)); slot=$((slot + 1))
   done
+  [ -f "$HOLFILE" ] && draw_holiday
 }
 
 # ---- Full screen ------------------------------------------------------------------

@@ -15,3 +15,7 @@ AQI_SCALE=us
 
 # 1 = 24-hour clock, 0 = 12-hour clock with AM/PM.
 H24=0
+
+# Holidays: a dot under each one on the calendar, and a line for the next one.
+# The name of a list in the holidays folder (india), or off.
+HOLIDAYS=off
