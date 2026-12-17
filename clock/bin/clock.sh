@@ -360,12 +360,24 @@ on_tap() { # $1,$2 raw touch position, $3 press duration in ms
   if [ "$held" -ge "$LONGPRESS" ]; then   # long press anywhere -> rotate
     touch "$ROTFLAG"; seen=""; return
   fi
+  [ -n "$POWERDEV" ] && return            # the power button exits instead
   now=$(date +%s); [ $((now - START)) -ge 10 ] || return
   keep=""
   for t in $seen; do [ $((now - t)) -lt 5 ] && keep="$keep $t"; done
   case " $keep " in *" $now "*) ;; *) keep="$keep $now";; esac
   seen=$keep
   [ $(echo $seen | wc -w) -ge 3 ] && { log "exit gesture"; touch "$STOP"; }
+}
+power_loop() { # a press of the power button (KEY_POWER, released) exits the clock
+  exec 3< "$1"
+  while [ ! -f "$STOP" ]; do
+    ev=$(readev) || continue
+    [ -n "$ev" ] || { sleep 1; continue; }
+    set -- $ev
+    if [ "$1:$2:$3" = 1:116:0 ] && [ $(( $(date +%s) - START )) -ge 5 ]; then
+      log "power button: exit"; touch "$STOP"
+    fi
+  done
 }
 touch_loop() {
   exec 3< "$1"
@@ -426,6 +438,11 @@ sleep 5
 trap cleanup INT TERM
 log "UI stopped"
 
+# Keep the Library shortcut ("Table Clock") in documents/ in step with this version.
+if ! cmp -s "$SRC/Table Clock.sh" "/mnt/us/documents/Table Clock.sh"; then
+  cp "$SRC/Table Clock.sh" /mnt/us/documents/ 2>/dev/null && log "library shortcut installed"
+fi
+
 # A one-off maintenance script sent with an update (device/once.sh on the computer)
 # runs once; its output goes to the log.
 if [ -f "$SRC/once.sh" ] && command -v sha256sum >/dev/null 2>&1; then
@@ -436,16 +453,18 @@ if [ -f "$SRC/once.sh" ] && command -v sha256sum >/dev/null 2>&1; then
   fi
 fi
 
-TOUCHDEV=""
+TOUCHDEV=""; POWERDEV=""
 for h in /sys/class/input/event*; do
   case "$(cat "$h/device/name" 2>/dev/null)" in
     *[Tt]ouch*|*zforce*|*cyttsp*|*pt_mt*|*elan*|*[Cc]ypress*) TOUCHDEV=/dev/input/$(basename "$h");;
+    *onkey*|*pwrkey*|*[Pp]ower*) POWERDEV=/dev/input/$(basename "$h");;
   esac
 done
 if echo x | od -An -tu2 >/dev/null 2>&1; then OD=1; else OD=0; fi
-log "touch device: $TOUCHDEV (od=$OD)"
+log "touch device: $TOUCHDEV, power button: ${POWERDEV:-none, three taps exit} (od=$OD)"
 START=$(date +%s)
 [ -n "$TOUCHDEV" ] && { touch_loop "$TOUCHDEV" & PIDS="$PIDS $!"; }
+[ -n "$POWERDEV" ] && { power_loop "$POWERDEV" & PIDS="$PIDS $!"; }
 weather_loop & PIDS="$PIDS $!"
 [ -n "$SYNC_HOST" ] && [ -n "$SYNC_KEY" ] && { sync_loop & PIDS="$PIDS $!"; }
 

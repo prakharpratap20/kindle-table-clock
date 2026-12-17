@@ -18,8 +18,9 @@ Kindle boots, works in all four orientations, and needs no app or account.
 - **Holidays** (optional): a dot under each public holiday and a line for the next
   one ("Diwali · Fri 29 Oct · in 5 days"). An Indian list is included; any list is
   a plain text file.
-- **Long press** anywhere to rotate the screen a quarter turn; **three quick taps**
-  to exit back to the normal Kindle.
+- **Long press** anywhere to rotate the screen a quarter turn; press the **power
+  button** to exit back to the normal Kindle (three quick taps on Kindles where the
+  clock can't find the power button).
 - Starts automatically at boot. The screen only redraws what changed: the time once a
   minute, the weather only when a value changes, with a full refresh every 30 minutes to
   clear e-ink ghosting.
@@ -94,7 +95,9 @@ Now you can turn airplane mode off and connect to Wi-Fi.
 3. With the Kindle connected by USB, create a folder called `extensions` in its
    top-level folder (if there isn't one), and copy the whole `clock` folder into it,
    so you have `extensions/clock/bin`, `extensions/clock/fonts` and so on.
-4. Eject the Kindle.
+4. Eject the Kindle. After the clock first starts, a **Table Clock** item appears in
+   the Library (WinterBreak shows `.sh` files in `documents` as Library items); tap
+   it to start the clock without KUAL.
 
 ### 6. Start it
 
@@ -113,8 +116,8 @@ lasts about a day without power.
 | To… | Do this |
 |---|---|
 | Rotate the screen | Press and hold anywhere for about a second |
-| Exit to the normal Kindle | Tap three times, about a second apart |
-| Get the clock back | Restart the Kindle (if autostart is on), or KUAL → Table Clock → Start |
+| Exit to the normal Kindle | Press the power button (on Kindles where the clock can't read it: tap three times, about a second apart) |
+| Get the clock back | Tap **Table Clock** in the Library, or restart the Kindle (if autostart is on), or KUAL → Table Clock → Start |
 
 Your orientation is remembered across restarts.
 
