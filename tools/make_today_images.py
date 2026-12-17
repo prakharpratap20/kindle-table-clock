@@ -9,7 +9,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 FONTS = Path(__file__).resolve().parent.parent / "clock" / "fonts"
 FONT = FONTS / "Outfit-SemiBold.ttf"
-SIZES = {"portrait": (72, 60), "landscape": (84, 56)}  # square size, text px (FBInk px)
+SIZES = {"portrait": (72, 60), "landscape4": (81, 65), "landscape5": (65, 52), "landscape6": (53, 43)}
+# square size, text px (FBInk px); landscape sets by how many rows the month needs
 
 def em_for_px(px):
     f = ImageFont.truetype(str(FONT), 1000)
@@ -23,7 +24,12 @@ for name, (size, px) in SIZES.items():
     for n in range(1, 32):
         im = Image.new("L", (size * S, size * S), 255)
         d = ImageDraw.Draw(im)
-        d.rounded_rectangle((0, 0, size * S - 1, size * S - 1), radius=11 * S, fill=0)
+        d.rounded_rectangle((0, 0, size * S - 1, size * S - 1), radius=round(11 * size / 72) * S, fill=0)
         d.text((size * S / 2, size * S / 2), str(n), font=font, fill=255, anchor="mm")
         im.resize((size, size), Image.LANCZOS).save(FONTS / "today" / f"{name}-{n}.png")
+# the "now" marker on the weather card's temperature bar: a ring, white inside
+S = 4; R = 44
+im = Image.new("L", (R * S, R * S), 255); d = ImageDraw.Draw(im)
+d.ellipse((0, 0, R * S - 1, R * S - 1), fill=0); d.ellipse((8 * S, 8 * S, (R - 8) * S - 1, (R - 8) * S - 1), fill=255)
+im.resize((R, R), Image.LANCZOS).save(FONTS / "ring.png")
 print("done")

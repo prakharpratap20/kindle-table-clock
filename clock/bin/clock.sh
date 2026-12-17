@@ -77,6 +77,7 @@ layout() {
   # Calendar rows this month (4-6) decide how tall the content is.
   _y=$(date +%Y); _m=$(num "$(date +%m)")
   ROWS=$(( ($(dow "$_y" "$_m" 1) + $(mdays "$_y" "$_m") + 6) / 7 ))
+  TODAYSET=$ORIENT
   if [ "$ORIENT" = portrait ]; then
     TL=0; TR=$W; DPX=62; WPX=100; WDPX=46; CHPX=52; CDPX=40; CRH=80; CNPX=60; TODAY=72; HPX=40
     CELL=140; CX=$(( (W - 7 * CELL) / 2 ))         # calendar, centred, full width
@@ -99,21 +100,14 @@ layout() {
     d=$(( (H - (bot - top)) / 2 - top ))
     for v in TTOP DTOP WTOP WDTOP ATOP R1 CHEAD CDOW CROW HTOP; do eval "$v=\$(( $v + d ))"; done
   else
-    TL=0; TR=$(( W / 2 ))
-    TP=420; TTOP=0; DTOP=345; DPX=48
-    WTOP=430; WPX=88; WDTOP=535; WDPX=40; ATOP=590
-    CELL=98; CX=$(( W / 2 + (W / 2 - 7 * CELL) / 2 ))
-    CHEAD=0; CHPX=50; CDOW=72; CDPX=38; CROW=130; CRH=100; CNPX=56; TODAY=84
-    # each half centred vertically on its own
-    top=$(( TTOP + TP * 166 / 1000 )); bot=$(( ATOP + WDPX * 3 / 4 ))
-    d=$(( (H - (bot - top)) / 2 - top ))
-    for v in TTOP DTOP WTOP WDTOP ATOP; do eval "$v=\$(( $v + d ))"; done
-    bot=$(( CROW + ROWS * CRH - (CRH - CNPX) / 2 - 9 ))
-    HPX=36; HTOP=$(( CROW + ROWS * CRH + 18 ))
-    [ -f "$HOLFILE" ] && bot=$(( HTOP + HPX * 3 / 4 ))
-    top=$(( CHEAD + CHPX * 17 / 100 ))
-    d=$(( (H - (bot - top)) / 2 - top ))
-    for v in CHEAD CDOW CROW HTOP; do eval "$v=\$(( $v + d ))"; done
+    # Left: time at the top, date, then the month (no header). Right: cards for
+    # weather, air quality and the next holiday, separated by thin lines.
+    LW=897; MG=56                                   # left column width, outer margin
+    TL=0; TR=$LW; TP=526; TTOP=0; DTOP=422; DPX=58  # time digits start 84 px down
+    CELL=109; CX=66; CHPX=0; CDOW=519; CDPX=45; CROW=593
+    case $ROWS in 4) CRH=105; CNPX=65; TODAY=81;; 5) CRH=84; CNPX=52; TODAY=65;; *) CRH=70; CNPX=43; TODAY=53;; esac
+    TODAYSET=landscape$ROWS
+    KX=947; KW=445; KH=320                          # cards: left edge, width, height
   fi
 }
 center() { echo $(( TL + (TR - TL) / 2 )); }
@@ -290,19 +284,21 @@ jdn() { # day number for Y M D, for counting the days between dates
   echo $(( $3 + (153 * _m + 2) / 5 + 365 * _y + _y / 4 - _y / 100 + _y / 400 - 32045 ))
 }
 is_holiday() { grep -q "^$(printf '%04d-%02d-%02d' "$1" "$2" "$3") " "$HOLFILE"; }
-draw_holiday() {
+next_holiday() { # sets HNAME, HDAY ("Fri 25 Dec"), HIN (days away; empty if the list ran out)
   k=$(printf '%04d-%02d-%02d' "$Y" "$M" "$D")
   line=$(grep '^[0-9]' "$HOLFILE" | sort | awk -v k="$k" '$1 >= k { print; exit }')
-  if [ -z "$line" ]; then
-    t="Holiday list needs updating"
+  HNAME=""; HDAY=""; HIN=""
+  [ -n "$line" ] || return 1
+  hd=${line%% *}; HNAME=${line#* }
+  hy=${hd%%-*}; hm=${hd#*-}; hm=$(num "${hm%-*}"); hdd=$(num "${hd##*-}")
+  HIN=$(( $(jdn "$hy" "$hm" "$hdd") - $(jdn "$Y" "$M" "$D") ))
+  HDAY="$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$hy" "$hm" "$hdd") + 1 ))) $hdd $(echo "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec" | cut -d' ' -f"$hm")"
+}
+draw_holiday() {
+  if ! next_holiday; then t="Holiday list needs updating"
   else
-    hd=${line%% *}; name=${line#* }
-    hy=${hd%%-*}; hm=${hd#*-}; hm=$(num "${hm%-*}"); hdd=$(num "${hd##*-}")
-    n=$(( $(jdn "$hy" "$hm" "$hdd") - $(jdn "$Y" "$M" "$D") ))
-    wd=$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$hy" "$hm" "$hdd") + 1 )))
-    mn=$(echo "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec" | cut -d' ' -f"$hm")
-    case $n in 0) t="Today  ·  $name";; 1) t="Tomorrow  ·  $name";;
-      *) t="$name  ·  $wd $hdd $mn  ·  in $n days";; esac
+    case $HIN in 0) t="Today  ·  $HNAME";; 1) t="Tomorrow  ·  $HNAME";;
+      *) t="$HNAME  ·  $HDAY  ·  in $HIN days";; esac
   fi
   txt "$MED" "$HPX" "$HTOP" "$CX" $(( W - CX - CELL * 7 )) c "$t"
 }
@@ -310,7 +306,7 @@ draw_holiday() {
 draw_calendar() {
   Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
   cw=$(( CELL * 7 ))
-  txt "$SEMI" "$CHPX" "$CHEAD" "$CX" $(( W - CX - cw )) c "$(date +'%B %Y' | tr a-z A-Z)"
+  [ "$CHPX" -gt 0 ] && txt "$SEMI" "$CHPX" "$CHEAD" "$CX" $(( W - CX - cw )) c "$(date +'%B %Y' | tr a-z A-Z)"
   i=0
   for n in S M T W T F S; do
     x=$(( CX + i * CELL ))
@@ -325,7 +321,7 @@ draw_calendar() {
     ty=$(( y + (CRH - px) / 2 ))
     if [ $d -eq "$D" ]; then
       s=$TODAY
-      img "$DIR/fonts/today/$ORIENT-$d.png" $(( x + (CELL - s) / 2 )) $(( y + (CRH - s) / 2 ))
+      img "$DIR/fonts/today/$TODAYSET-$d.png" $(( x + (CELL - s) / 2 )) $(( y + (CRH - s) / 2 ))
     else
       txt "$REG" "$px" "$ty" "$x" $(( W - x - CELL )) c "$d"
       [ -f "$HOLFILE" ] && is_holiday "$Y" "$M" "$d" &&
@@ -333,7 +329,74 @@ draw_calendar() {
     fi
     d=$((d + 1)); slot=$((slot + 1))
   done
-  [ -f "$HOLFILE" ] && draw_holiday
+  [ -f "$HOLFILE" ] && [ "$ORIENT" = portrait ] && draw_holiday
+}
+
+# ---- Text widths (the Kindle can't measure text, so: advance widths per 1000 px) ----
+MED_W="159 208 338 509 464 523 532 192 237 237 390 434 219 365 230 318 521 282 429 429 476 433 446 414 434 446 215 213 434 434 434 401 585 558 494 543 588 468 449 613 564 211 392 533 437 668 568 631 479 651 498 442 492 548 553 780 554 534 467 271 318 271 358 382 233 460 460 387 460 424 320 456 437 185 192 405 183 683 437 448 460 460 337 342 301 411 405 599 404 411 358 259 223 258 434"
+REG_W="165 207 318 508 468 525 523 188 241 241 389 431 219 365 231 310 520 275 429 427 474 430 448 417 436 448 215 213 430 431 430 401 595 553 495 546 587 469 449 614 561 205 394 529 438 666 564 630 480 649 500 441 496 542 546 779 549 528 463 269 310 268 360 401 223 463 462 388 463 425 317 459 434 179 183 395 175 678 434 450 462 463 333 339 292 410 406 596 400 408 355 257 221 257 430"
+textw() { # textw MED|REG PX TEXT -> width in px (no kerning; close enough to place things)
+  if [ "$1" = MED ]; then _t=$MED_W; _dg=312; _md=116; else _t=$REG_W; _dg=314; _md=103; fi
+  awk -v px="$2" -v s="$3" -v t="$_t" -v dg="$_dg" -v md="$_md" 'BEGIN {
+    n = split(t, w, " "); a = " !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+    for (i = 1; i <= length(s); i++) { c = substr(s, i, 1)
+      if (c == "°" || c == "\260") v += dg; else if (c == "·" || c == "\267") v += md
+      else if ((j = index(a, c)) > 0) v += w[j] }
+    printf "%d", v * px / 1000 + 0.5 }'
+}
+fitpx() { # fitpx MED|REG PX MAXW TEXT -> PX, or smaller so the text fits in MAXW
+  _w=$(textw "$1" 1000 "$4"); [ "$_w" -gt 0 ] || { echo "$2"; return; }
+  _p=$(( $3 * 1000 / _w )); [ "$_p" -lt "$2" ] && echo "$_p" || echo "$2"
+}
+
+# ---- Landscape cards: weather (with today's range), air quality, next holiday ------
+card_lines() { # card_lines Y0 BIGFONT BIGPX BIGTEXT LINE1 LINE2: three left-aligned lines, centred in the card
+  _p=$(fitpx MED "$3" "$KW" "$4")
+  _h=$(( _p * 61 / 100 + 39 + 24 + 40 ))           # glyph heights + gaps, as designed
+  _y=$(( $1 + (KH - _h) / 2 ))
+  txt "$2" "$_p" $(( _y - _p * 22 / 100 )) "$KX" 0 l "$4"
+  _y=$(( _y + _p * 61 / 100 + 24 ))
+  [ -n "$5" ] && txt "$MED" 54 $(( _y - 13 )) "$KX" 0 l "$5"
+  [ -n "$6" ] && txt "$REG" 44 $(( _y + 39 + 16 - 11 )) "$KX" 0 l "$6"
+}
+draw_cards() {
+  load_weather
+  box "$MG" "$LW" 3 $(( H - 2 * MG )) BLACK                 # column divider
+  box $(( MG + KH )) "$KX" "$KW" 3 BLACK
+  [ -f "$HOLFILE" ] && box $(( MG + 2 * KH )) "$KX" "$KW" 3 BLACK
+  # weather: temperature, condition and humidity, then a low-high bar with "now"
+  if [ -n "$T" ]; then
+    tt="${T}°"; tw=$(textw MED 150 "$tt")
+    txt "$MED" 150 77 "$KX" 0 l "$tt"
+    cx=$(( KX + tw + 30 )); cond=$(condition "$C")
+    txt "$MED" "$(fitpx MED 50 $(( KX + KW - cx )) "$cond")" 119 "$cx" 0 l "$cond"
+    txt "$REG" 38 173 "$cx" 0 l "Humidity ${HU}%"
+    by=267; bx0=$(( KX + 70 )); bx1=$(( KX + KW - 70 ))
+    txt "$MED" 42 238 "$KX" 0 l "${LO}°"
+    txt "$MED" 42 238 $(( KX + KW - $(textw MED 42 "${HI}°") )) 0 l "${HI}°"
+    box $(( by - 6 )) "$bx0" $(( bx1 - bx0 )) 12 BLACK
+    t=$T; [ "$t" -lt "$LO" ] && t=$LO; [ "$t" -gt "$HI" ] && t=$HI
+    r0=$(( bx0 + 22 )); r1=$(( bx1 - 22 ))           # keep the ring inside the bar, clear of the labels
+    if [ "$HI" -gt "$LO" ]; then px=$(( r0 + (r1 - r0) * (t - LO) / (HI - LO) )); else px=$(( (r0 + r1) / 2 )); fi
+    img "$DIR/fonts/ring.png" $(( px - 22 )) $(( by - 22 ))
+    txt "$REG" 32 294 $(( px - 60 )) $(( W - px - 60 )) c "now"
+  else
+    card_lines "$MG" "$MED" 130 "--°" "Weather needs Wi-Fi" ""
+  fi
+  # air quality
+  if [ -n "$AQI" ]; then
+    card_lines $(( MG + KH )) "$MED" 130 "AQI $AQI" "$AQICAT" "${PM25:+PM2.5 $PM25}"
+  fi
+  # next holiday
+  if [ -f "$HOLFILE" ]; then
+    Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
+    if next_holiday; then
+      case $HIN in 0) w="Today";; 1) w="Tomorrow";; *) w="in $HIN days";; esac
+      card_lines $(( MG + 2 * KH )) "$MED" 96 "$HNAME" "$HDAY" "$w"
+    else
+      card_lines $(( MG + 2 * KH )) "$MED" 96 "Holidays" "List needs updating" ""
+    fi
+  fi
 }
 
 # ---- Full screen ------------------------------------------------------------------
@@ -341,9 +404,7 @@ draw_all() {
   layout
   box 0 0 "$W" "$H" WHITE
   draw_time
-  draw_weather
-  if [ "$ORIENT" = portrait ]; then box "$R1" 70 $(( W - 140 )) 3 BLACK
-  else box 100 $(( W / 2 - 1 )) 3 $(( H - 200 )) BLACK; fi
+  if [ "$ORIENT" = portrait ]; then draw_weather; else draw_cards; fi
   draw_calendar
   touch "$DRAWN"
 }
