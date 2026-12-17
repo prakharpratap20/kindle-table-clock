@@ -20,12 +20,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLOCK = os.path.join(ROOT, "clock")
 DEVICE = os.path.join(ROOT, "device")
 CONFIG = os.path.join(DEVICE, "config.sh")
-SKIP = {"weather", "drawn", "rotation", "sync_version", "clock.log", "install.log", ".DS_Store"}
+SKIP = {"weather", "drawn", "rotation", "sync_version", "once.sh", "once.done", "clock.log", "install.log", ".DS_Store"}
 
 
 def files():
     """(path in bundle, path on disk) for everything the Kindle should have."""
     out = [("config.sh", CONFIG)]
+    once = os.path.join(DEVICE, "once.sh")  # optional one-off script, run once by the Kindle
+    if os.path.exists(once):
+        out.append(("once.sh", once))
     for d, dirs, names in os.walk(CLOCK):
         dirs[:] = sorted(x for x in dirs if x != "__pycache__")
         for n in sorted(names):

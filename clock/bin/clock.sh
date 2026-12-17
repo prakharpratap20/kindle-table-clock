@@ -426,6 +426,16 @@ sleep 5
 trap cleanup INT TERM
 log "UI stopped"
 
+# A one-off maintenance script sent with an update (device/once.sh on the computer)
+# runs once; its output goes to the log.
+if [ -f "$SRC/once.sh" ] && command -v sha256sum >/dev/null 2>&1; then
+  h=$(sha256sum "$SRC/once.sh" | cut -c1-64)
+  if [ "$h" != "$(cat "$SRC/once.done" 2>/dev/null)" ]; then
+    echo "$h" > "$SRC/once.done"; log "running once.sh"
+    sh "$SRC/once.sh" 2>&1; log "once.sh finished ($?)"
+  fi
+fi
+
 TOUCHDEV=""
 for h in /sys/class/input/event*; do
   case "$(cat "$h/device/name" 2>/dev/null)" in

@@ -176,6 +176,9 @@ Kindle listens for connections.
    errors, installs it and restarts the clock. Restart the server to publish again.
 4. The Kindle's log arrives in `device/clock.log`, and `device/last-seen` shows when
    it last checked in.
+5. For one-off maintenance, put a shell script in `device/once.sh`: it is sent with
+   the next update and runs once, as root, when the clock restarts; its output goes to
+   the log. It runs again only if its contents change.
 
 Keep the Kindle's Wi-Fi on (the weather needs it anyway). If the computer is off,
 the clock just carries on.
