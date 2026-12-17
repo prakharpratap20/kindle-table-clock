@@ -1,0 +1,7 @@
+.DS_Store
+._*
+clock/weather
+clock/drawn
+clock/*.log
+__pycache__/
+*.pyc

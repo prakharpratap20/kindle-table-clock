@@ -1,0 +1,180 @@
+# Kindle Table Clock
+
+Turn an old Kindle into an always-on e-ink desk clock: a big clock, the date, the
+current weather, air quality, and a month calendar. It starts by itself when the
+Kindle boots, works in all four orientations, and needs no app or account.
+
+<p align="center">
+  <img src="screenshots/portrait.png" width="300" alt="Portrait layout">
+  &nbsp;&nbsp;
+  <img src="screenshots/landscape.png" width="400" alt="Landscape layout">
+</p>
+
+- **Clock**: large digits, 12-hour (with AM/PM) or 24-hour.
+- **Weather**: temperature, conditions, today's high/low and humidity, from
+  [Open-Meteo](https://open-meteo.com) (free, no API key).
+- **Air quality**: AQI on the US (EPA) or Indian (CPCB) scale, plus PM2.5.
+- **Calendar**: the current month with today highlighted.
+- **Long press** anywhere to rotate the screen a quarter turn; **three quick taps**
+  to exit back to the normal Kindle.
+- Starts automatically at boot. The screen only redraws what changed: the time once a
+  minute, the weather only when a value changes, with a full refresh every 30 minutes to
+  clear e-ink ghosting.
+
+> **Tested on:** Kindle Paperwhite 3 (7th gen, 2015), firmware 5.16.2.1.1.
+> The layout is sized for 1072×1448 screens (Paperwhite 3/4, Voyage, Oasis 1). Other
+> jailbroken touch Kindles should run it, but the layout may need adjusting
+> (see [Changing the layout](#changing-the-layout)).
+
+## What you need
+
+- A Kindle that **can be jailbroken**. Check with the
+  [KindleModding jailbreak wizard](https://kindlemodding.org/jailbreak-wizard.html).
+  Firmware matters: if your Kindle has updated past what the jailbreaks support, this
+  won't work.
+- A **USB data cable** for your Kindle (some cables only charge).
+- A computer (Mac, Windows or Linux).
+- Wi-Fi, if you want weather and air quality.
+
+> ⚠️ Jailbreaking is done at your own risk and may void your warranty. Back up anything
+> you want to keep from the Kindle first. This project isn't affiliated with Amazon.
+
+## Setup
+
+### 1. Stop the Kindle from updating
+
+Turn on **airplane mode** on the Kindle now, and keep it on until step 4. An automatic
+firmware update can close the jailbreak.
+
+### 2. Jailbreak the Kindle
+
+Follow the jailbreak the wizard recommends for your model and firmware. For most recent
+firmware that is **WinterBreak**:
+[kindlemodding.org/jailbreaking/WinterBreak](https://kindlemodding.org/jailbreaking/WinterBreak/).
+When it's done, your library has a document called `JAILBROKEN`.
+
+WinterBreak installs the *hotfix* (which keeps the jailbreak alive across reboots) for
+you. If you used a different jailbreak, install the hotfix as its guide says.
+
+### 3. Install KUAL (the app launcher)
+
+1. Download [PEKI.zip](https://github.com/KindleTweaks/PEKI/releases/latest/download/PEKI.zip)
+   and unzip it.
+2. Connect the Kindle by USB and copy `KUAL.sh` and `KUAL.jar` into its `documents`
+   folder.
+3. Eject the Kindle. A book called **KUAL** appears in your library.
+
+### 4. Block firmware updates (recommended)
+
+The clock needs Wi-Fi for weather, and a firmware update over Wi-Fi could undo the
+jailbreak. With the Kindle connected by USB, create an **empty folder** named exactly
+`update.bin.tmp.partial` in the Kindle's top-level folder. The Kindle saves updates
+under that name, so the folder stops the download. The clock also stops the Kindle's
+update service while it runs.
+
+Now you can turn airplane mode off and connect to Wi-Fi.
+
+### 5. Install the clock
+
+1. Download this repository (**Code → Download ZIP**) and unzip it.
+2. Open `clock/config.sh` in a text editor and set:
+   - `TZ`, your time zone in POSIX format (examples are in the file; India is
+     `IST-5:30`)
+   - `LAT` and `LON`, your location for the weather (from any map app)
+   - `AQI_SCALE`: `us`, `india` or `off`
+   - `H24`: `1` for a 24-hour clock
+3. With the Kindle connected by USB, create a folder called `extensions` in its
+   top-level folder (if there isn't one), and copy the whole `clock` folder into it,
+   so you have `extensions/clock/bin`, `extensions/clock/fonts` and so on.
+4. Eject the Kindle.
+
+### 6. Start it
+
+Open **KUAL → Table Clock**:
+
+- **Start clock now** shows the clock straight away.
+- **Start clock automatically at boot: ON** makes it start by itself every time the
+  Kindle turns on (about 2 minutes after boot, once the Kindle has finished loading).
+  **OFF** undoes this.
+
+Keep the Kindle **plugged into a charger**. The clock keeps it awake, so the battery
+lasts about a day without power.
+
+## Using it
+
+| To… | Do this |
+|---|---|
+| Rotate the screen | Press and hold anywhere for about a second |
+| Exit to the normal Kindle | Tap three times, about a second apart |
+| Get the clock back | Restart the Kindle (if autostart is on), or KUAL → Table Clock → Start |
+
+Your orientation is remembered across restarts.
+
+## Troubleshooting
+
+- **Something went wrong and the screen is stuck:** hold the power button for about
+  40 seconds to force a restart.
+- **The clock keeps starting and you can't get in:** connect the Kindle by USB and
+  create an empty file called `NOCLOCK` in its top-level folder, then restart. The clock
+  won't autostart while that file exists.
+- **Weather says "Weather needs Wi-Fi":** turn airplane mode off and connect to Wi-Fi.
+  The clock checks again every 15 minutes.
+- **Anything else:** connect by USB and look at `extensions/clock/clock.log`. It logs
+  start-up, weather updates and every touch.
+
+Plugging into a computer while the clock is running freezes the time until you unplug;
+the clock carries on afterwards.
+
+## Uninstalling
+
+KUAL → Table Clock → **Start clock automatically at boot: OFF**, then delete
+`extensions/clock` from the Kindle.
+
+## How it works
+
+- `clock/bin/start.sh` copies the clock into RAM (`/tmp/tableclock`) and starts it,
+  detached from KUAL.
+- `clock/bin/clock.sh` waits for the Kindle to finish booting, stops the Kindle's own
+  interface (`stop lab126_gui`), keeps the screen awake, and draws everything with
+  [FBInk](https://github.com/NiLuJe/FBInk) (installed by the jailbreak in
+  `/mnt/us/libkh/bin/fbink`). On exit it starts the Kindle interface again.
+- Touch is read directly from the touchscreen's input device (`/dev/input/event*`);
+  press length comes from the event timestamps.
+- Rotation writes to `/sys/class/graphics/fb0/rotate`.
+- Weather and air quality come from Open-Meteo over plain HTTP, which avoids TLS
+  problems with the Kindle's old certificates. The Indian AQI is computed on the
+  Kindle from 24-hour PM2.5 and PM10 averages using the CPCB breakpoints.
+- Autostart is an Upstart job (`clock/bin/tableclock.conf`) that the KUAL menu copies
+  into `/etc/upstart`.
+
+## Changing the layout
+
+You can preview the layout on a computer, without a Kindle:
+
+```sh
+pip install pillow
+tools/preview.sh 3 portrait.png    # rotation: 3 portrait, 0 landscape, 1/2 flipped
+```
+
+This runs the real `clock.sh` with a stand-in for FBInk that records every drawing call,
+then draws them with Pillow. Sizes and positions are in the `layout()` function of
+`clock/bin/clock.sh`. The layout re-centres itself vertically for 4, 5 or 6 calendar
+rows. If you change the calendar's text size, regenerate the "today" highlight images
+with `python3 tools/make_today_images.py`.
+
+## Credits
+
+- Jailbreak: [WinterBreak](https://github.com/KindleModding/WinterBreak) and the
+  [KindleModding](https://kindlemodding.org) community.
+- Drawing: [FBInk](https://github.com/NiLuJe/FBInk) by NiLuJe.
+- Launcher: KUAL, packaged by [PEKI](https://github.com/KindleTweaks/PEKI).
+- Weather and air-quality data: [Open-Meteo](https://open-meteo.com)
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+- Fonts: [Bebas Neue](https://github.com/dharmatype/Bebas-Neue) and
+  [Outfit](https://github.com/Outfitio/Outfit-Fonts), both under the
+  SIL Open Font License (licence texts in `clock/fonts`). The Outfit files here are
+  static Regular, Medium and SemiBold instances of the variable font.
+
+## License
+
+The code is under the [MIT License](LICENSE). The fonts keep their own licence (OFL 1.1).

@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "name": "Table Clock",
+      "priority": 0,
+      "items": [
+        { "name": "Start clock now", "priority": 1, "action": "bin/start.sh", "exitmenu": true },
+        { "name": "Start clock automatically at boot: ON", "priority": 2, "action": "bin/autostart_on.sh", "exitmenu": false },
+        { "name": "Start clock automatically at boot: OFF", "priority": 3, "action": "bin/autostart_off.sh", "exitmenu": false }
+      ]
+    }
+  ]
+}
