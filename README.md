@@ -155,6 +155,31 @@ KUAL → Table Clock → **Start clock automatically at boot: OFF**, then delete
 - Autostart is an Upstart job (`clock/bin/tableclock.conf`) that the KUAL menu copies
   into `/etc/upstart`.
 
+## Updating over Wi-Fi (optional)
+
+After the first install you can send changes from a computer instead of copying them
+over USB. The Kindle asks the computer for updates once a minute; nothing on the
+Kindle listens for connections.
+
+1. On the computer, make a folder called `device` next to `clock` (git ignores it) and
+   put your settings in `device/config.sh`, as in `clock/config.sh`, plus:
+   ```sh
+   SYNC_HOST="192.168.1.20:8765"   # this computer's address on your Wi-Fi, and a port
+   SYNC_KEY="..."                  # a long random string, e.g. from: openssl rand -hex 24
+   ```
+   A fixed address for the computer (a DHCP reservation in your router) helps.
+2. Copy that file to the Kindle once over USB, as `extensions/clock/config.sh`, and
+   start the clock.
+3. To send an update, run `tools/sync-server.py` (Python 3, nothing to install). It
+   packs `clock/` plus `device/config.sh` when it starts; within a minute the Kindle
+   downloads it, checks it was signed with `SYNC_KEY` and that `clock.sh` has no syntax
+   errors, installs it and restarts the clock. Restart the server to publish again.
+4. The Kindle's log arrives in `device/clock.log`, and `device/last-seen` shows when
+   it last checked in.
+
+Keep the Kindle's Wi-Fi on (the weather needs it anyway). If the computer is off,
+the clock just carries on.
+
 ## Changing the layout
 
 You can preview the layout on a computer, without a Kindle:

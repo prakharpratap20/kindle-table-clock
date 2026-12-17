@@ -5,3 +5,4 @@ clock/drawn
 clock/*.log
 __pycache__/
 *.pyc
+device/

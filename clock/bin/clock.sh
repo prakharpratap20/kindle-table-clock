@@ -9,6 +9,9 @@ TZ="UTC0"; LAT=51.51; LON=-0.13         # time zone and weather location
 AQI_SCALE=us                             # india | us | off
 H24=0                                    # 1 = 24-hour clock
 HOLIDAYS=off                             # a list in holidays/ (e.g. india), or off
+SYNC_HOST=""                             # computer to fetch updates from (ip:port), or empty
+SYNC_KEY=""                              # shared secret that signs those updates
+SYNC_EVERY=60                            # seconds between update checks
 WEATHER_EVERY=900                        # seconds between weather checks
 FLASH_EVERY=30                           # full flashing refresh every N minutes
 LONGPRESS=900                            # ms a press must last to rotate
@@ -28,6 +31,7 @@ MED=$DIR/fonts/Outfit-Medium.ttf
 SEMI=$DIR/fonts/Outfit-SemiBold.ttf
 STOP=/tmp/tableclock.stop
 ROTFLAG=/tmp/tableclock.rotate
+RESTART=/tmp/tableclock.restart
 WEATHER=$DIR/weather
 DRAWN=$DIR/drawn
 PIDS=""
@@ -74,16 +78,24 @@ layout() {
   _y=$(date +%Y); _m=$(num "$(date +%m)")
   ROWS=$(( ($(dow "$_y" "$_m" 1) + $(mdays "$_y" "$_m") + 6) / 7 ))
   if [ "$ORIENT" = portrait ]; then
-    TL=0; TR=$W
-    TP=540; TTOP=0; DTOP=440; DPX=62               # time, date line (with AM/PM)
-    WTOP=540; WPX=100; WDTOP=655; WDPX=46; ATOP=712 # weather main, details, AQI
-    R1=800                                         # divider
+    TL=0; TR=$W; DPX=62; WPX=100; WDPX=46; CHPX=52; CDPX=40; CRH=80; CNPX=60; TODAY=72; HPX=40
     CELL=140; CX=$(( (W - 7 * CELL) / 2 ))         # calendar, centred, full width
-    CHEAD=835; CHPX=52; CDOW=910; CDPX=40; CROW=965; CRH=80; CNPX=60; TODAY=72
-    bot=$(( CROW + ROWS * CRH - (CRH - CNPX) / 2 - 14 ))
-    HPX=40; HTOP=$(( CROW + ROWS * CRH + 22 ))      # next-holiday line
-    [ -f "$HOLFILE" ] && bot=$(( HTOP + HPX * 3 / 4 ))
-    top=$(( TTOP + TP * 166 / 1000 ))
+    # Everything below the time hangs off the date line, which scales with the time
+    # digits. Content taller than the screen (6-row months, the holiday line) shrinks
+    # the digits until there is at least MARGIN above and below.
+    MARGIN=64; TP=540; [ "$ROWS" -ge 6 ] && CRH=72
+    while :; do
+      TTOP=0; DTOP=$(( TP * 440 / 540 ))
+      WTOP=$(( DTOP + 100 )); WDTOP=$(( DTOP + 215 )); ATOP=$(( DTOP + 272 ))
+      R1=$(( DTOP + 360 )); CHEAD=$(( DTOP + 395 )); CDOW=$(( DTOP + 470 )); CROW=$(( DTOP + 525 ))
+      HTOP=$(( CROW + ROWS * CRH + 22 ))
+      bot=$(( CROW + ROWS * CRH - (CRH - CNPX) / 2 - 14 ))
+      [ -f "$HOLFILE" ] && bot=$(( HTOP + HPX * 3 / 4 ))
+      top=$(( TTOP + TP * 166 / 1000 ))
+      over=$(( bot - top - (H - 2 * (TP * 166 / 1000)) ))
+      [ "$over" -le 0 ] && break
+      TP=$(( TP - (over * 1000 + 980) / 981 ))
+    done
     d=$(( (H - (bot - top)) / 2 - top ))
     for v in TTOP DTOP WTOP WDTOP ATOP R1 CHEAD CDOW CROW HTOP; do eval "$v=\$(( $v + d ))"; done
   else
@@ -117,9 +129,9 @@ draw_time() {
 }
 refresh_time() { refresh "$TTOP" "$TL" $(( TR - TL )) $(( DTOP + DPX - TTOP + 10 )); }
 # ---- Weather --------------------------------------------------------------------
-fetch() {
-  if command -v curl >/dev/null 2>&1; then curl -s -m 25 "$1"
-  else wget -q -T 25 -O - "$1"; fi
+fetch() { # fetch URL [timeout]
+  if command -v curl >/dev/null 2>&1; then curl -s -m "${2:-25}" "$1"
+  else wget -q -T "${2:-25}" -O - "$1"; fi
 }
 round() { awk -v v="$1" 'BEGIN{ if (v == "") exit; printf "%d", (v < 0) ? v - 0.5 : v + 0.5 }'; }
 # arr JSON-SECTION KEY -> comma list of the array values (quotes removed)
@@ -185,6 +197,50 @@ update_weather() {
     mv "$WEATHER.tmp" "$WEATHER"; log "weather ${t}C aqi=${v:-?} (changed)"
   fi
 }
+# ---- Updates over Wi-Fi --------------------------------------------------------------
+# Every SYNC_EVERY seconds, ask SYNC_HOST (tools/sync-server.py on a computer) for its
+# version: sha256 of the bundle followed by SYNC_KEY. A new version is downloaded,
+# checked against that hash (so only the holder of the key can send updates),
+# syntax-checked, copied over the extension and the clock restarts. The clock log is
+# sent back on each check. Nothing on the Kindle listens for connections.
+keyed() { { cat "$1"; printf '%s' "$SYNC_KEY"; } | sha256sum | cut -c1-64; }
+post_log() {
+  f=/tmp/tableclock.logpost
+  tail -n 300 "$SRC/clock.log" > "$f" 2>/dev/null || return
+  sz=$(wc -c < "$f"); [ "$sz" = "$lastpost" ] && return; lastpost=$sz
+  u="/log?k=$(keyed "$f")"
+  if command -v curl >/dev/null 2>&1; then curl -s -m 10 --data-binary @"$f" "http://$SYNC_HOST$u" >/dev/null
+  elif wget --help 2>&1 | grep -q post-file; then wget -q -T 10 -O /dev/null --post-file="$f" "http://$SYNC_HOST$u"
+  elif command -v nc >/dev/null 2>&1; then
+    { printf 'POST %s HTTP/1.0\r\nHost: %s\r\nContent-Length: %s\r\n\r\n' "$u" "${SYNC_HOST%:*}" "$sz"
+      cat "$f"; } | nc "${SYNC_HOST%:*}" "${SYNC_HOST##*:}" >/dev/null 2>&1
+  fi
+}
+sync_once() {
+  v=$(fetch "http://$SYNC_HOST/v" 8 2>/dev/null | tr -cd 0-9a-f | cut -c1-64)
+  [ ${#v} -eq 64 ] || return 1
+  post_log
+  [ "$v" = "$(cat "$SRC/sync_version" 2>/dev/null)" ] && return 0
+  log "sync: new version $(echo "$v" | cut -c1-8)"
+  t=/tmp/tableclock.update; rm -rf "$t"; mkdir -p "$t/x"
+  fetch "http://$SYNC_HOST/bundle.tar.gz" 60 > "$t/b.tgz" 2>/dev/null
+  if [ "$(keyed "$t/b.tgz")" != "$v" ]; then log "sync: bundle failed its check, ignored"
+  elif ! gzip -dc "$t/b.tgz" | (cd "$t/x" && tar -xf -); then log "sync: could not unpack"
+  elif ! sh -n "$t/x/bin/clock.sh"; then log "sync: new clock.sh has errors, not applied"
+  else
+    cp -r "$t/x/." "$SRC/" && echo "$v" > "$SRC/sync_version" && log "sync: applied" && touch "$RESTART"
+  fi
+  rm -rf "$t"
+}
+sync_loop() {
+  for c in sha256sum gzip tar; do
+    command -v $c >/dev/null 2>&1 || { log "sync: $c missing, updates off"; return; }
+  done
+  log "sync: checking $SYNC_HOST every ${SYNC_EVERY}s"
+  lastpost=""
+  while [ ! -f "$STOP" ]; do sync_once; sleep "$SYNC_EVERY"; done
+}
+
 weather_loop() { while [ ! -f "$STOP" ]; do update_weather; sleep "$WEATHER_EVERY"; done; }
 condition() { # long name, for the main line
   case "$1" in
@@ -353,7 +409,7 @@ cleanup() {
 }
 
 log "start"
-rm -f "$STOP" "$ROTFLAG"
+rm -f "$STOP" "$ROTFLAG" "$RESTART"
 
 # At boot, let the Kindle UI finish loading first (its loading bar would draw
 # over the clock): wait until the device has been up for 120 s.
@@ -381,12 +437,18 @@ log "touch device: $TOUCHDEV (od=$OD)"
 START=$(date +%s)
 [ -n "$TOUCHDEV" ] && { touch_loop "$TOUCHDEV" & PIDS="$PIDS $!"; }
 weather_loop & PIDS="$PIDS $!"
+[ -n "$SYNC_HOST" ] && [ -n "$SYNC_KEY" ] && { sync_loop & PIDS="$PIDS $!"; }
 
 apply_orientation
 sleep 2   # give the first weather fetch a moment
 draw_all; refresh flash
 lastmin=$(date +%H%M); lastday=$(date +%d); n=0
 while [ ! -f "$STOP" ]; do
+  if [ -f "$RESTART" ]; then   # an update arrived: start the new version, keep the UI stopped
+    rm -f "$RESTART"; log "restarting with the update"
+    for p in $PIDS; do kill "$p" 2>/dev/null; done
+    sh "$SRC/bin/start.sh"; exit 0
+  fi
   if [ -f "$ROTFLAG" ]; then
     rm -f "$ROTFLAG"
     ROT=$(( (ROT + 1) % 4 ))
