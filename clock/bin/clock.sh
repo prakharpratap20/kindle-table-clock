@@ -206,7 +206,7 @@ update_weather() {
 keyed() { { cat "$1"; printf '%s' "$SYNC_KEY"; } | sha256sum | cut -c1-64; }
 post_log() {
   f=/tmp/tableclock.logpost
-  tail -n 300 "$SRC/clock.log" > "$f" 2>/dev/null || return
+  { tail -n 260 "$SRC/clock.log"; echo "== watchdog.log"; tail -n 40 "$SRC/watchdog.log"; } > "$f" 2>/dev/null
   sz=$(wc -c < "$f"); [ "$sz" = "$lastpost" ] && return; lastpost=$sz
   u="/log?k=$(keyed "$f")"
   if command -v curl >/dev/null 2>&1; then curl -s -m 10 --data-binary @"$f" "http://$SYNC_HOST$u" >/dev/null
@@ -234,7 +234,8 @@ sync_once() {
 }
 sync_loop() {
   for c in sha256sum gzip tar; do
-    command -v $c >/dev/null 2>&1 || { log "sync: $c missing, updates off"; return; }
+    command -v $c >/dev/null 2>&1 || { log "sync: $c missing, updates off"
+      while [ ! -f "$STOP" ]; do sleep 3600; done; return; }
   done
   log "sync: checking $SYNC_HOST every ${SYNC_EVERY}s"
   lastpost=""
@@ -412,6 +413,7 @@ fi
 # ---- Main -----------------------------------------------------------------------------
 cleanup() {
   log "stopping"
+  touch /tmp/tableclock.exited   # tells the watchdog this was on purpose
   for p in $PIDS; do kill "$p" 2>/dev/null; done
   rm -f "$STOP" "$ROTFLAG"
   echo 3 > /sys/class/graphics/fb0/rotate 2>/dev/null
@@ -421,6 +423,8 @@ cleanup() {
 }
 
 log "start"
+echo $$ > /tmp/tableclock.pid
+date +%s > /tmp/tableclock.alive.$$ && mv /tmp/tableclock.alive.$$ /tmp/tableclock.alive   # heartbeat for bin/watchdog.sh
 rm -f "$STOP" "$ROTFLAG" "$RESTART"
 
 # At boot, let the Kindle UI finish loading first (its loading bar would draw
@@ -467,6 +471,7 @@ START=$(date +%s)
 [ -n "$POWERDEV" ] && { power_loop "$POWERDEV" & PIDS="$PIDS $!"; }
 weather_loop & PIDS="$PIDS $!"
 [ -n "$SYNC_HOST" ] && [ -n "$SYNC_KEY" ] && { sync_loop & PIDS="$PIDS $!"; }
+echo $PIDS > /tmp/tableclock.pids
 
 apply_orientation
 sleep 2   # give the first weather fetch a moment
@@ -486,6 +491,11 @@ while [ ! -f "$STOP" ]; do
   now=$(date +%H%M)
   if [ "$now" != "$lastmin" ]; then
     lastmin=$now; n=$((n + 1))
+    date +%s > /tmp/tableclock.alive.$$ && mv /tmp/tableclock.alive.$$ /tmp/tableclock.alive
+    for p in $PIDS; do   # a helper (touch, power, weather, sync) died: let the watchdog restart us
+      kill -0 "$p" 2>/dev/null || { log "helper $p died; exiting for the watchdog"
+        for q in $PIDS; do kill "$q" 2>/dev/null; done; exit 1; }
+    done
     if [ "$(date +%d)" != "$lastday" ] || [ $((n % FLASH_EVERY)) -eq 0 ]; then
       lastday=$(date +%d); draw_all; refresh flash
     elif [ "$WEATHER" -nt "$DRAWN" ]; then
