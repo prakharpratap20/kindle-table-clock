@@ -10,6 +10,7 @@ AQI_SCALE=us                             # india | us | off
 H24=0                                    # 1 = 24-hour clock
 WEEK_START=sun                           # sun | mon: first column of the calendar
 HOLIDAYS=off                             # a list in holidays/ (e.g. india), or off
+MIDDLE_CARD=aqi                          # aqi | countdown: the middle card in landscape
 SYNC_HOST=""                             # computer to fetch updates from (ip:port), or empty
 SYNC_KEY=""                              # shared secret that signs those updates
 SYNC_EVERY=60                            # seconds between update checks
@@ -36,6 +37,8 @@ ROTFLAG=/tmp/tableclock.rotate
 RESTART=/tmp/tableclock.restart
 VIEWFLAG=/tmp/tableclock.view            # touch -> main loop: the view to show next
 VIEWCUR=/tmp/tableclock.viewcur          # main loop -> touch: the view on screen now
+CDFILE=${CDFILE:-$SRC/countdown}         # the day the countdown ends (YYYY-MM-DD), kept across restarts
+CDMONTH=/tmp/tableclock.cdmonth          # what the countdown picker shows: "YYYY" (months) or "YYYY M" (days)
 WEATHER=$DIR/weather
 DRAWN=$DIR/drawn
 PIDS=""
@@ -411,8 +414,10 @@ draw_cards() {
   else
     card_lines "$MG" "$MED" 140 "--°" "Weather needs Wi-Fi" ""
   fi
-  # air quality
-  if [ -n "$AQI" ]; then
+  # air quality, or a countdown to a chosen day
+  if [ "$MIDDLE_CARD" = countdown ]; then
+    draw_countdown
+  elif [ -n "$AQI" ]; then
     card_lines $(( MG + KH )) "$MED" 140 "AQI $AQI" "$AQICAT" "${PM25:+PM2.5 $PM25}"
   fi
   # next holiday
@@ -425,6 +430,33 @@ draw_cards() {
       card_lines $(( MG + 2 * KH )) "$MED" 104 "Holidays" "List needs updating" ""
     fi
   fi
+}
+
+# ---- Countdown to a chosen day (the middle card, when MIDDLE_CARD=countdown) ---------
+MONS="Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
+countdown() { # sets CY CM CD (the day) and CIN (days away); fails if none is set or it has passed
+  _c=$(cat "$CDFILE" 2>/dev/null | tr -cd 0-9-)
+  case "$_c" in [0-9][0-9][0-9][0-9]-[0-9]*-[0-9]*) ;; *) return 1;; esac
+  CY=${_c%%-*}; CM=${_c#*-}; CM=$(num "${CM%-*}"); CD=$(num "${_c##*-}")
+  Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
+  CIN=$(( $(jdn "$CY" "$CM" "$CD") - $(jdn "$Y" "$M" "$D") ))
+  [ "$CIN" -ge 0 ]
+}
+draw_countdown() {
+  y0=$(( MG + KH ))
+  if ! countdown; then card_lines "$y0" "$MED" 140 "Countdown" "Tap to pick a day" ""; return; fi
+  cday="$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$CY" "$CM" "$CD") + 1 ))) $CD $(echo "$MONS" | cut -d' ' -f"$CM") $CY"
+  hn=""; [ -f "$HOLFILE" ] && hn=$(grep "^$(printf '%04d-%02d-%02d' "$CY" "$CM" "$CD") " "$HOLFILE" | head -1 | cut -d' ' -f2-)
+  case $CIN in
+    0) big="Today";; 1) big="1 day";; *) big="$CIN days";;
+  esac
+  sub=$hn
+  if [ -z "$sub" ] && [ "$CIN" -ge 7 ]; then
+    wk=$(( CIN / 7 )); dd=$(( CIN % 7 ))
+    sub="$wk week"; [ $wk -gt 1 ] && sub="${sub}s"
+    [ $dd -gt 0 ] && { sub="$sub, $dd day"; [ $dd -gt 1 ] && sub="${sub}s"; }
+  fi
+  card_lines "$y0" "$MED" 140 "$big" "$cday" "$sub"
 }
 
 # ---- Full-screen views: tap a section of the landscape screen to see more ----------
@@ -452,9 +484,9 @@ hlabel() { # hlabel HH -> "3 PM" (or "15:00")
   else _a=AM; [ "$_h" -ge 12 ] && _a=PM; echo "$(( (_h + 11) % 12 + 1 )) $_a"; fi
 }
 word() { echo "$2" | awk -v n="$1" '{ print $n }'; }   # word N LIST
-view_title() { # view_title TITLE: heading, a hint on the right, a line under both
+view_title() { # view_title TITLE [HINT]: heading, a hint on the right, a line under both
   txt "$SEMI" 64 30 "$VW_M" 0 l "$1"
-  rtxt "$REG" REG 42 46 $(( W - VW_M )) "Tap anywhere to go back"
+  rtxt "$REG" REG 42 46 $(( W - VW_M )) "${2:-Tap anywhere to go back}"
   box 124 "$VW_M" $(( W - 2 * VW_M )) 3 BLACK
 }
 nodata() { txt "$MED" 72 480 0 0 c "$1"; }
@@ -654,19 +686,115 @@ view_calendar() {
   done
 }
 
+# The countdown picker, in two steps: a year of months (tap one), then that month's
+# days (tap one to count down to it). Arrows step years or months; tapping the month
+# name goes back to the months; a tap anywhere else goes back to the clock.
+# State in CDMONTH: "YYYY" = the months of that year, "YYYY M" = the days of a month.
+MONTHS="January February March April May June July August September October November December"
+cd_geom() { # cd_geom: PY [PM] (empty PM = months), and the grid: PCOLS PCELL PCX PTOP PRH PFIRST PLAST PROWS
+  set -- $(cat "$CDMONTH" 2>/dev/null)
+  Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
+  PY=${1:-$Y}; PM=$2
+  [ "$PY" -lt "$Y" ] && { PY=$Y; PM=""; }
+  [ -n "$PM" ] && [ $(( PY * 12 + PM )) -lt $(( Y * 12 + M )) ] && PM=$M
+  PTOP=330
+  if [ -z "$PM" ]; then
+    PCOLS=4; PROWS=3; PFIRST=0; PLAST=12; PTOP=270
+  else
+    PCOLS=7; PFIRST=$(slot1 "$PY" "$PM"); PLAST=$(mdays "$PY" "$PM"); PROWS=$(( (PFIRST + PLAST + 6) / 7 ))
+  fi
+  PCELL=$(( (1448 - 2 * VW_M) / PCOLS )); PCX=$(( (1448 - PCOLS * PCELL) / 2 )); PRH=$(( (1072 - 24 - PTOP) / PROWS ))
+}
+cd_past() { # cd_past N: is item N of the grid (a month, or a day) already over?
+  if [ -z "$PM" ]; then [ "$PY" = "$Y" ] && [ "$1" -lt "$M" ]
+  else [ "$PY$PM" = "$Y$M" ] && [ "$1" -lt "$D" ]; fi
+}
+cd_hit() { # cd_hit X Y -> prev | next | months | month N | day N | none | back  (call cd_geom first)
+  if [ "$2" -ge 130 ] && [ "$2" -lt 250 ]; then
+    if [ "$1" -lt 400 ]; then
+      if [ -z "$PM" ] && [ "$PY" -gt "$Y" ]; then echo prev; return; fi
+      if [ -n "$PM" ] && [ $(( PY * 12 + PM )) -gt $(( Y * 12 + M )) ]; then echo prev; return; fi
+      echo none; return
+    fi
+    if [ "$1" -ge $(( 1448 - 400 )) ]; then echo next; return; fi
+    if [ -n "$PM" ]; then echo months; return; fi
+    echo none; return
+  fi
+  if [ "$2" -ge "$PTOP" ] && [ "$1" -ge "$PCX" ] && [ "$1" -lt $(( PCX + PCOLS * PCELL )) ]; then
+    _n=$(( ($2 - PTOP) / PRH * PCOLS + ($1 - PCX) / PCELL - PFIRST + 1 ))
+    if [ "$_n" -ge 1 ] && [ "$_n" -le "$PLAST" ]; then
+      if cd_past "$_n"; then echo none; elif [ -z "$PM" ]; then echo "month $_n"; else echo "day $_n"; fi
+      return
+    fi
+  fi
+  echo back
+}
+frame() { # frame TOP LEFT WIDTH HEIGHT: a 6 px black outline
+  box "$1" "$2" "$3" 6 BLACK; box $(( $1 + $4 - 6 )) "$2" "$3" 6 BLACK
+  box "$1" "$2" 6 "$4" BLACK; box "$1" $(( $2 + $3 - 6 )) 6 "$4" BLACK
+}
+view_countdown() {
+  cd_geom
+  countdown || CY=""
+  if [ -z "$PM" ]; then
+    view_title "Count down to" "Pick a month  ·  tap outside to go back"
+    txt "$SEMI" 72 146 0 0 c "$PY"
+    [ "$PY" -gt "$Y" ] && txt "$MED" 80 144 "$VW_M" 0 l "←"
+    txt "$MED" 80 144 $(( W - VW_M - 92 )) 0 l "→"
+    i=1
+    for mn in $MONTHS; do
+      x=$(( PCX + (i - 1) % 4 * PCELL )); y=$(( PTOP + (i - 1) / 4 * PRH )); r=$(( W - x - PCELL ))
+      if cd_past $i; then
+        txt "$REG" 44 $(( y + (PRH - 44) / 2 )) "$x" "$r" c "$mn"
+      else
+        txt "$MED" 64 $(( y + (PRH - 64) / 2 - 10 )) "$x" "$r" c "$mn"
+        [ "$PY" = "$Y" ] && [ $i = "$M" ] && txt "$REG" 32 $(( y + PRH / 2 + 46 )) "$x" "$r" c "this month"
+      fi
+      [ "$CY$CM" = "$PY$i" ] && frame $(( y + 14 )) $(( x + 14 )) $(( PCELL - 28 )) $(( PRH - 28 ))
+      i=$((i + 1))
+    done
+    return
+  fi
+  view_title "Count down to" "Pick a day  ·  tap the month name for all months"
+  txt "$SEMI" 64 152 0 0 c "$(echo "$MONTHS" | cut -d' ' -f"$PM") $PY"
+  [ $(( PY * 12 + PM )) -gt $(( Y * 12 + M )) ] && txt "$MED" 80 144 "$VW_M" 0 l "←"
+  txt "$MED" 80 144 $(( W - VW_M - 92 )) 0 l "→"
+  [ "$WEEK_START" = mon ] && days="Mon Tue Wed Thu Fri Sat Sun" || days="Sun Mon Tue Wed Thu Fri Sat"
+  i=0
+  for n in $days; do
+    txt "$MED" 44 258 $(( PCX + i * PCELL )) $(( W - PCX - (i + 1) * PCELL )) c "$n"; i=$((i + 1))
+  done
+  box 318 "$VW_M" $(( W - 2 * VW_M )) 2 BLACK
+  sel=""; [ "$CY$CM" = "$PY$PM" ] && sel=$CD
+  npx=72; [ "$PROWS" -ge 6 ] && npx=64
+  d=1; slot=$PFIRST
+  while [ $d -le "$PLAST" ]; do
+    x=$(( PCX + (slot % 7) * PCELL )); y=$(( PTOP + (slot / 7) * PRH )); r=$(( W - x - PCELL ))
+    if cd_past $d; then      # passed: small, can't be picked
+      txt "$REG" 40 $(( y + (PRH - 40) / 2 )) "$x" "$r" c "$d"
+    else
+      txt "$MED" "$npx" $(( y + (PRH - npx) / 2 - 6 )) "$x" "$r" c "$d"
+      [ "$PY$PM" = "$Y$M" ] && [ $d -eq "$D" ] && txt "$REG" 28 $(( y + PRH - 36 )) "$x" "$r" c "today"
+    fi
+    [ "$d" = "$sel" ] && frame $(( y + 4 )) $(( x + 14 )) $(( PCELL - 28 )) $(( PRH - 8 ))
+    d=$((d + 1)); slot=$((slot + 1))
+  done
+}
+
 draw_view() { # draw_view NAME: one of the full-screen views
   layout
   box 0 0 "$W" "$H" WHITE
   case "$1" in
     time) view_time;; weather) view_weather;; aqi) view_aqi;;
-    holidays) view_holidays;; calendar) view_calendar;;
+    holidays) view_holidays;; calendar) view_calendar;; countdown) view_countdown;;
   esac
 }
 section_at() { # section_at X Y -> which part of the landscape screen is there
   if [ "$1" -lt "$LW" ]; then
     if [ "$2" -lt $(( CDOW - 20 )) ]; then echo time; else echo calendar; fi
   elif [ "$2" -lt $(( MG + KH )) ]; then echo weather
-  elif [ "$2" -lt $(( MG + 2 * KH )) ]; then echo aqi
+  elif [ "$2" -lt $(( MG + 2 * KH )) ]; then
+    if [ "$MIDDLE_CARD" = countdown ]; then echo countdown; else echo aqi; fi
   elif [ -f "$HOLFILE" ]; then echo holidays
   fi
 }
@@ -701,8 +829,29 @@ on_tap() { # $1,$2 raw touch position, $3 press duration in ms
       2) sx=$(( 1447 - ty )); sy=$tx;;
       *) return;;                         # views are landscape only
     esac
-    if [ "$(cat "$VIEWCUR" 2>/dev/null)" != main ]; then v=main
-    else ORIENT=landscape; W=1448; H=1072; layout; v=$(section_at "$sx" "$sy"); fi
+    cur=$(cat "$VIEWCUR" 2>/dev/null)
+    if [ "$cur" = countdown ]; then        # the picker: step months, or pick a day
+      cd_geom; set -- $(cd_hit "$sx" "$sy")
+      case $1 in
+        prev|next) s=1; [ $1 = prev ] && s=-1
+          if [ -z "$PM" ]; then echo $(( PY + s )) > "$CDMONTH"
+          else PM=$(( PM + s ))
+            [ $PM -lt 1 ] && { PM=12; PY=$(( PY - 1 )); }; [ $PM -gt 12 ] && { PM=1; PY=$(( PY + 1 )); }
+            echo "$PY $PM" > "$CDMONTH"
+          fi; v=countdown;;
+        months) echo "$PY" > "$CDMONTH"; v=countdown;;
+        month) echo "$PY $2" > "$CDMONTH"; v=countdown;;
+        day) printf '%04d-%02d-%02d\n' "$PY" "$PM" "$2" > "$CDFILE"; log "countdown set to $(cat "$CDFILE")"; v=main;;
+        none) v="";;
+        *) v=main;;
+      esac
+    elif [ "$cur" != main ]; then v=main
+    else
+      ORIENT=landscape; W=1448; H=1072; layout; v=$(section_at "$sx" "$sy")
+      if [ "$v" = countdown ]; then        # open the picker on the months of the chosen year (or this one)
+        if countdown; then echo "$CY" > "$CDMONTH"; else rm -f "$CDMONTH"; fi
+      fi
+    fi
     log "tap at $sx,$sy -> ${v:-nothing}"
     [ -n "$v" ] && { echo "$v" > "$VIEWFLAG.$$" && mv "$VIEWFLAG.$$" "$VIEWFLAG"; }
     return
@@ -761,7 +910,7 @@ cleanup() {
   log "stopping"
   touch /tmp/tableclock.exited   # tells the watchdog this was on purpose
   for p in $PIDS; do kill "$p" 2>/dev/null; done
-  rm -f "$STOP" "$ROTFLAG" "$VIEWFLAG" "$VIEWCUR"
+  rm -f "$STOP" "$ROTFLAG" "$VIEWFLAG" "$VIEWCUR" "$CDMONTH"
   echo 3 > /sys/class/graphics/fb0/rotate 2>/dev/null
   lipc-set-prop com.lab126.powerd preventScreenSaver 0
   start lab126_gui 2>/dev/null || /etc/init.d/framework start 2>/dev/null
@@ -838,9 +987,12 @@ while [ ! -f "$STOP" ]; do
   fi
   if [ -f "$VIEWFLAG" ]; then   # a tap: open a section full screen, or go back to the clock
     v=$(cat "$VIEWFLAG"); rm -f "$VIEWFLAG"
+    was=$VIEW
     if [ "$v" = main ]; then VIEW=main; draw_all
     else VIEW=$v; VIEWAT=$(date +%s); draw_view "$VIEW"; fi
-    echo "$VIEW" > "$VIEWCUR"; refresh flash; log "view: $VIEW"
+    echo "$VIEW" > "$VIEWCUR"
+    if [ "$was" = "$VIEW" ]; then refresh; else refresh flash; fi   # paging in the picker: no flash
+    log "view: $VIEW"
   fi
   # Views go back by themselves after VIEW_TIMEOUT; the big clock stays until tapped.
   if [ "$VIEW" != main ] && [ "$VIEW" != time ] && [ $(( $(date +%s) - VIEWAT )) -ge "$VIEW_TIMEOUT" ]; then
@@ -866,6 +1018,7 @@ while [ ! -f "$STOP" ]; do
   elif [ "$VIEW" = main ] && [ "$WEATHER" -nt "$DRAWN" ]; then
     draw_all; refresh
   fi
-  sleep 1
+  # In a view, look for taps 5 times a second (busybox usleep); otherwise once a second.
+  if [ "$VIEW" != main ]; then usleep 200000 2>/dev/null || sleep 1; else sleep 1; fi
 done
 cleanup

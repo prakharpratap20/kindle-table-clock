@@ -22,6 +22,9 @@ Kindle boots, works in all four orientations, and needs no app or account.
 - **Holidays** (optional): a dot under each public holiday and a line for the next
   one ("Diwali · Fri 29 Oct · in 5 days"). An Indian list is included; any list is
   a plain text file.
+- **Countdown** (optional, landscape): set `MIDDLE_CARD=countdown` to swap the air
+  quality card for the days left until a day you choose. Tap the card to pick the day
+  on a calendar (arrows step through the months); it is remembered across restarts.
 - **Tap a section** (landscape) to see it full screen with more detail: the time
   (week, day of the year, sunrise and sunset), the month with holiday names, the
   weather (next 12 hours and 3 days), air quality (both pollutants and a 24-hour
