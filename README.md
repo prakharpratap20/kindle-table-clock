@@ -9,6 +9,10 @@ Kindle boots, works in all four orientations, and needs no app or account.
   &nbsp;&nbsp;
   <img src="screenshots/landscape.png" width="400" alt="Landscape layout">
 </p>
+<p align="center">
+  <img src="screenshots/view-weather.png" width="400" alt="Full-screen weather view, opened by tapping the weather card">
+  <br><sub>Tap the weather card in landscape for the full-screen view</sub>
+</p>
 
 - **Clock**: large digits, 12-hour (with AM/PM) or 24-hour.
 - **Weather**: temperature, conditions, today's high/low and humidity, from
