@@ -18,6 +18,11 @@ Kindle boots, works in all four orientations, and needs no app or account.
 - **Holidays** (optional): a dot under each public holiday and a line for the next
   one ("Diwali · Fri 29 Oct · in 5 days"). An Indian list is included; any list is
   a plain text file.
+- **Tap a section** (landscape) to see it full screen with more detail: the time
+  (week, day of the year, sunrise and sunset), the month with holiday names, the
+  weather (next 12 hours and 3 days), air quality (both pollutants and a 24-hour
+  chart) or the upcoming holidays. Any tap goes back; the other views also go back by
+  themselves after 45 seconds, while the big clock stays until you tap.
 - **Long press** anywhere to rotate the screen a quarter turn; press the **power
   button** to exit back to the normal Kindle (three quick taps on Kindles where the
   clock can't find the power button).
@@ -117,7 +122,8 @@ lasts about a day without power.
 
 | To… | Do this |
 |---|---|
-| Rotate the screen | Press and hold anywhere for about a second |
+| See more about a section | Tap it (landscape only). Tap again anywhere to go back |
+| Rotate the screen | Press and hold anywhere for about a second (set `LONGPRESS=0` in `config.sh` to turn this off) |
 | Exit to the normal Kindle | Press the power button (on Kindles where the clock can't read it: tap three times, about a second apart) |
 | Get the clock back | Tap **Table Clock** in the Library, or restart the Kindle (if autostart is on), or KUAL → Table Clock → Start |
 

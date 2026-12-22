@@ -16,6 +16,13 @@ AQI_SCALE=us
 # 1 = 24-hour clock, 0 = 12-hour clock with AM/PM.
 H24=0
 
+# First day of the week on the calendar: sun or mon.
+WEEK_START=sun
+
 # Holidays: a dot under each one on the calendar, and a line for the next one.
 # The name of a list in the holidays folder (india), or off.
 HOLIDAYS=off
+
+# Press and hold anywhere for this many ms to rotate the screen; 0 turns it off
+# and keeps the current rotation.
+LONGPRESS=900

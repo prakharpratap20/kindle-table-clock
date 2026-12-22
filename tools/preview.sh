@@ -3,6 +3,7 @@
 # Runs the real clock.sh in PREVIEW mode with a stand-in for FBInk that records
 # every drawing call, then draws those calls with Pillow.
 # Usage: tools/preview.sh [rotation 0-3] [output.png]      (needs python3 + Pillow)
+# PREVIEW_VIEW=time|calendar|weather|aqi|holidays renders that full-screen view.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$HERE")
 ROT=${1:-3}; OUT=${2:-preview-rot$ROT.png}

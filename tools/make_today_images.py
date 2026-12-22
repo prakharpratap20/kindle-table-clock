@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 FONTS = Path(__file__).resolve().parent.parent / "clock" / "fonts"
 FONT = FONTS / "Outfit-SemiBold.ttf"
-SIZES = {"portrait": (72, 60), "landscape4": (81, 65), "landscape5": (65, 52), "landscape6": (53, 43)}
+SIZES = {"portrait": (72, 60), "landscape4": (90, 74), "landscape5": (74, 60), "landscape6": (62, 50)}
 # square size, text px (FBInk px); landscape sets by how many rows the month needs
 
 def em_for_px(px):

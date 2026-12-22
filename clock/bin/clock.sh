@@ -8,13 +8,15 @@
 TZ="UTC0"; LAT=51.51; LON=-0.13         # time zone and weather location
 AQI_SCALE=us                             # india | us | off
 H24=0                                    # 1 = 24-hour clock
+WEEK_START=sun                           # sun | mon: first column of the calendar
 HOLIDAYS=off                             # a list in holidays/ (e.g. india), or off
 SYNC_HOST=""                             # computer to fetch updates from (ip:port), or empty
 SYNC_KEY=""                              # shared secret that signs those updates
 SYNC_EVERY=60                            # seconds between update checks
 WEATHER_EVERY=900                        # seconds between weather checks
 FLASH_EVERY=30                           # full flashing refresh every N minutes
-LONGPRESS=900                            # ms a press must last to rotate
+LONGPRESS=900                            # ms a press must last to rotate (0 = never rotate)
+VIEW_TIMEOUT=45                          # seconds a full-screen view stays (not the big clock: it stays until tapped)
 # Framebuffer rotation: 3 = portrait (upright), 0 = landscape, 1 = portrait
 # upside down, 2 = landscape flipped. A long press steps 3 -> 0 -> 1 -> 2.
 
@@ -32,6 +34,8 @@ SEMI=$DIR/fonts/Outfit-SemiBold.ttf
 STOP=/tmp/tableclock.stop
 ROTFLAG=/tmp/tableclock.rotate
 RESTART=/tmp/tableclock.restart
+VIEWFLAG=/tmp/tableclock.view            # touch -> main loop: the view to show next
+VIEWCUR=/tmp/tableclock.viewcur          # main loop -> touch: the view on screen now
 WEATHER=$DIR/weather
 DRAWN=$DIR/drawn
 PIDS=""
@@ -76,7 +80,7 @@ apply_orientation() {
 layout() {
   # Calendar rows this month (4-6) decide how tall the content is.
   _y=$(date +%Y); _m=$(num "$(date +%m)")
-  ROWS=$(( ($(dow "$_y" "$_m" 1) + $(mdays "$_y" "$_m") + 6) / 7 ))
+  ROWS=$(( ($(slot1 "$_y" "$_m") + $(mdays "$_y" "$_m") + 6) / 7 ))
   TODAYSET=$ORIENT
   if [ "$ORIENT" = portrait ]; then
     TL=0; TR=$W; DPX=62; WPX=100; WDPX=46; CHPX=52; CDPX=40; CRH=80; CNPX=60; TODAY=72; HPX=40
@@ -104,8 +108,8 @@ layout() {
     # weather, air quality and the next holiday, separated by thin lines.
     LW=897; MG=56                                   # left column width, outer margin
     TL=0; TR=$LW; TP=526; TTOP=0; DTOP=422; DPX=58  # time digits start 84 px down
-    CELL=109; CX=66; CHPX=0; CDOW=519; CDPX=45; CROW=593
-    case $ROWS in 4) CRH=105; CNPX=65; TODAY=81;; 5) CRH=84; CNPX=52; TODAY=65;; *) CRH=70; CNPX=43; TODAY=53;; esac
+    CELL=109; CX=66; CHPX=0; CDOW=519; CDPX=48; CROW=593
+    case $ROWS in 4) CRH=105; CNPX=74; TODAY=90;; 5) CRH=84; CNPX=60; TODAY=74;; *) CRH=70; CNPX=50; TODAY=62;; esac
     TODAYSET=landscape$ROWS
     KX=947; KW=445; KH=320                          # cards: left edge, width, height
   fi
@@ -119,7 +123,7 @@ draw_time() {
   T="$hh:$mm"
   box "$TTOP" "$TL" $(( TR - TL )) $(( DTOP + DPX - TTOP + 10 )) WHITE
   txt "$BEBAS" "$TP" "$TTOP" "$TL" $(( W - TR )) c "$T"
-  txt "$REG" "$DPX" "$DTOP" "$TL" $(( W - TR )) c "$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"
+  txt "$SEMI" "$DPX" "$DTOP" "$TL" $(( W - TR )) c "$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"
 }
 refresh_time() { refresh "$TTOP" "$TL" $(( TR - TL )) $(( DTOP + DPX - TTOP + 10 )); }
 # ---- Weather --------------------------------------------------------------------
@@ -156,21 +160,35 @@ us_cat() {
   elif [ "$1" -le 150 ]; then echo "Unhealthy for some"; elif [ "$1" -le 200 ]; then echo Unhealthy
   elif [ "$1" -le 300 ]; then echo "Very Unhealthy"; else echo Hazardous; fi
 }
+rlist() { # comma list -> space list of whole numbers ("-" where missing)
+  echo "$1" | tr ',' '\n' | awk '$1 == "" || $1 == "null" { printf "- "; next } { printf "%d ", ($1 < 0) ? $1 - 0.5 : $1 + 0.5 }'
+}
+hours() { echo "$1" | tr ',' '\n' | cut -c12-13 | tr '\n' ' '; }   # ISO times -> hours
 avg() { echo "$1" | tr ',' '\n' | awk '$1 != "" && $1 != "null" { s += $1; n++ } END { if (n) printf "%.1f", s / n }'; }
 
 update_weather() {
-  url="http://api.open-meteo.com/v1/forecast?latitude=$LAT&longitude=$LON&current=temperature_2m,weather_code,relative_humidity_2m&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
+  url="http://api.open-meteo.com/v1/forecast?latitude=$LAT&longitude=$LON&current=temperature_2m,weather_code,relative_humidity_2m,apparent_temperature,wind_speed_10m&hourly=temperature_2m,precipitation_probability&forecast_hours=12&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset&forecast_days=4&timezone=auto"
   j=$(fetch "$url" 2>/dev/null)
   cur=${j#*\"current\":\{}; cur=${cur%%\}*}
   t=$(echo "$cur" | sed -n 's/.*"temperature_2m":\([-0-9.]*\).*/\1/p')
   [ -n "$t" ] || { log "weather fetch failed"; return 1; }
   dy=${j#*\"daily\":\{}; dy=${dy%%\}*}
   dmax=$(arr "$dy" temperature_2m_max); dmin=$(arr "$dy" temperature_2m_min)
+  hr=${j#*\"hourly\":\{}; hr=${hr%%\}*}
   {
     kv T "$(round "$t")"
     kv C "$(echo "$cur" | sed -n 's/.*"weather_code":\([0-9]*\).*/\1/p')"
     kv HU "$(round "$(echo "$cur" | sed -n 's/.*"relative_humidity_2m":\([0-9.]*\).*/\1/p')")"
     kv HI "$(round "$(nth "$dmax" 1)")"; kv LO "$(round "$(nth "$dmin" 1)")"
+    # for the full-screen weather view: feels like, wind, sun, next 12 hours, next 3 days
+    kv FL "$(round "$(echo "$cur" | sed -n 's/.*"apparent_temperature":\([-0-9.]*\).*/\1/p')")"
+    kv WS "$(round "$(echo "$cur" | sed -n 's/.*"wind_speed_10m":\([0-9.]*\).*/\1/p')")"
+    kv SR "$(nth "$(arr "$dy" sunrise)" 1 | cut -c12-16 | tr -d :)"
+    kv SS "$(nth "$(arr "$dy" sunset)" 1 | cut -c12-16 | tr -d :)"
+    kv HH "$(hours "$(arr "$hr" time)")"; kv HT "$(rlist "$(arr "$hr" temperature_2m)")"
+    kv HP "$(rlist "$(arr "$hr" precipitation_probability)")"
+    kv DD "$(arr "$dy" time | tr ',' ' ')"; kv DHI "$(rlist "$dmax")"; kv DLO "$(rlist "$dmin")"
+    kv DC "$(rlist "$(arr "$dy" weather_code)")"; kv DP "$(rlist "$(arr "$dy" precipitation_probability_max)")"
     if [ "$AQI_SCALE" != off ]; then
       aq=$(fetch "http://air-quality-api.open-meteo.com/v1/air-quality?latitude=$LAT&longitude=$LON&current=us_aqi&hourly=pm2_5,pm10&past_hours=24&forecast_hours=1&timezone=auto" 2>/dev/null)
       aqh=${aq#*\"hourly\":\{}; aqh=${aqh%%\}*}
@@ -181,7 +199,10 @@ update_weather() {
       else
         v=$(echo "$aqc" | sed -n 's/.*"us_aqi":\([0-9]*\).*/\1/p'); [ -n "$v" ] && c=$(us_cat "$v")
       fi
-      [ -n "$v" ] && { kv AQI "$v"; kv AQICAT "$c"; [ -n "$p25" ] && kv PM25 "$(round "$p25")"; }
+      [ -n "$v" ] && { kv AQI "$v"; kv AQICAT "$c"; [ -n "$p25" ] && kv PM25 "$(round "$p25")"
+        [ -n "$p10" ] && kv PM10 "$(round "$p10")"
+        [ "$AQI_SCALE" = india ] && { kv SI25 "$(india_aqi "$p25" 0)"; kv SI10 "$(india_aqi 0 "$p10")"; }
+        kv AH "$(hours "$(arr "$aqh" time)")"; kv AP "$(rlist "$(arr "$aqh" pm2_5)")"; }
     fi
   } > "$WEATHER.tmp" || return 1
   # Only replace the file (which triggers a redraw) when a value actually changed.
@@ -201,7 +222,8 @@ keyed() { { cat "$1"; printf '%s' "$SYNC_KEY"; } | sha256sum | cut -c1-64; }
 post_log() {
   f=/tmp/tableclock.logpost
   { tail -n 260 "$SRC/clock.log"; echo "== watchdog.log"; tail -n 40 "$SRC/watchdog.log"; } > "$f" 2>/dev/null
-  sz=$(wc -c < "$f"); [ "$sz" = "$lastpost" ] && return; lastpost=$sz
+  sz=$(wc -c < "$f")
+  h=$(sha256sum "$f" | cut -c1-64); [ "$h" = "$lastpost" ] && return; lastpost=$h
   u="/log?k=$(keyed "$f")"
   if command -v curl >/dev/null 2>&1; then curl -s -m 10 --data-binary @"$f" "http://$SYNC_HOST$u" >/dev/null
   elif wget --help 2>&1 | grep -q post-file; then wget -q -T 10 -O /dev/null --post-file="$f" "http://$SYNC_HOST$u"
@@ -272,6 +294,9 @@ dow() { # day of week (0=Sun) for Y M D, Sakamoto's method
   _t=$(echo "0 3 2 5 0 3 5 1 4 6 2 4" | cut -d' ' -f"$_m")
   echo $(( (_y + _y/4 - _y/100 + _y/400 + _t + _d) % 7 ))
 }
+slot1() { # calendar column of the 1st of month Y M
+  if [ "$WEEK_START" = mon ]; then echo $(( ($(dow "$1" "$2" 1) + 6) % 7 )); else dow "$1" "$2" 1; fi
+}
 mdays() {
   case "$2" in 1|3|5|7|8|10|12) echo 31;; 4|6|9|11) echo 30;;
     *) if [ $(($1 % 4)) -eq 0 ] && { [ $(($1 % 100)) -ne 0 ] || [ $(($1 % 400)) -eq 0 ]; }; then echo 29; else echo 28; fi;;
@@ -308,12 +333,13 @@ draw_calendar() {
   cw=$(( CELL * 7 ))
   [ "$CHPX" -gt 0 ] && txt "$SEMI" "$CHPX" "$CHEAD" "$CX" $(( W - CX - cw )) c "$(date +'%B %Y' | tr a-z A-Z)"
   i=0
-  for n in S M T W T F S; do
+  [ "$WEEK_START" = mon ] && days="M T W T F S S" || days="S M T W T F S"
+  for n in $days; do
     x=$(( CX + i * CELL ))
     txt "$MED" "$CDPX" "$CDOW" "$x" $(( W - x - CELL )) c "$n"
     i=$((i + 1))
   done
-  first=$(dow "$Y" "$M" 1); last=$(mdays "$Y" "$M")
+  first=$(slot1 "$Y" "$M"); last=$(mdays "$Y" "$M")
   d=1; slot=$first; px=$CNPX
   while [ $d -le "$last" ]; do
     col=$(( slot % 7 )); row=$(( slot / 7 ))
@@ -341,6 +367,7 @@ textw() { # textw MED|REG PX TEXT -> width in px (no kerning; close enough to pl
     n = split(t, w, " "); a = " !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     for (i = 1; i <= length(s); i++) { c = substr(s, i, 1)
       if (c == "°" || c == "\260") v += dg; else if (c == "·" || c == "\267") v += md
+      else if (c == "µ" || c == "\265") v += 470; else if (c == "³" || c == "\263") v += 300
       else if ((j = index(a, c)) > 0) v += w[j] }
     printf "%d", v * px / 1000 + 0.5 }'
 }
@@ -352,12 +379,13 @@ fitpx() { # fitpx MED|REG PX MAXW TEXT -> PX, or smaller so the text fits in MAX
 # ---- Landscape cards: weather (with today's range), air quality, next holiday ------
 card_lines() { # card_lines Y0 BIGFONT BIGPX BIGTEXT LINE1 LINE2: three left-aligned lines, centred in the card
   _p=$(fitpx MED "$3" "$KW" "$4")
-  _h=$(( _p * 61 / 100 + 39 + 24 + 40 ))           # glyph heights + gaps, as designed
+  _a=60; _b=50                                    # text px of the two small lines
+  _h=$(( _p * 61 / 100 + 24 + _a * 72 / 100 + 16 + _b * 55 / 100 ))   # glyph heights + gaps
   _y=$(( $1 + (KH - _h) / 2 ))
   txt "$2" "$_p" $(( _y - _p * 22 / 100 )) "$KX" 0 l "$4"
   _y=$(( _y + _p * 61 / 100 + 24 ))
-  [ -n "$5" ] && txt "$MED" 54 $(( _y - 13 )) "$KX" 0 l "$5"
-  [ -n "$6" ] && txt "$REG" 44 $(( _y + 39 + 16 - 11 )) "$KX" 0 l "$6"
+  [ -n "$5" ] && txt "$MED" "$(fitpx MED $_a "$KW" "$5")" $(( _y - _a * 24 / 100 )) "$KX" 0 l "$5"
+  [ -n "$6" ] && txt "$REG" "$(fitpx REG $_b "$KW" "$6")" $(( _y + _a * 72 / 100 + 16 - _b * 25 / 100 )) "$KX" 0 l "$6"
 }
 draw_cards() {
   load_weather
@@ -366,36 +394,280 @@ draw_cards() {
   [ -f "$HOLFILE" ] && box $(( MG + 2 * KH )) "$KX" "$KW" 3 BLACK
   # weather: temperature, condition and humidity, then a low-high bar with "now"
   if [ -n "$T" ]; then
-    tt="${T}°"; tw=$(textw MED 150 "$tt")
-    txt "$MED" 150 77 "$KX" 0 l "$tt"
+    tt="${T}°"; tw=$(textw MED 160 "$tt")
+    txt "$MED" 160 71 "$KX" 0 l "$tt"
     cx=$(( KX + tw + 30 )); cond=$(condition "$C")
-    txt "$MED" "$(fitpx MED 50 $(( KX + KW - cx )) "$cond")" 119 "$cx" 0 l "$cond"
-    txt "$REG" 38 173 "$cx" 0 l "Humidity ${HU}%"
-    by=267; bx0=$(( KX + 70 )); bx1=$(( KX + KW - 70 ))
-    txt "$MED" 42 238 "$KX" 0 l "${LO}°"
-    txt "$MED" 42 238 $(( KX + KW - $(textw MED 42 "${HI}°") )) 0 l "${HI}°"
+    txt "$MED" "$(fitpx MED 56 $(( KX + KW - cx )) "$cond")" 111 "$cx" 0 l "$cond"
+    hum="Humidity ${HU}%"; txt "$REG" "$(fitpx REG 44 $(( KX + KW - cx )) "$hum")" 170 "$cx" 0 l "$hum"
+    by=271; bx0=$(( KX + 70 )); bx1=$(( KX + KW - 70 ))
+    txt "$MED" 46 240 "$KX" 0 l "${LO}°"
+    txt "$MED" 46 240 $(( KX + KW - $(textw MED 46 "${HI}°") )) 0 l "${HI}°"
     box $(( by - 6 )) "$bx0" $(( bx1 - bx0 )) 12 BLACK
     t=$T; [ "$t" -lt "$LO" ] && t=$LO; [ "$t" -gt "$HI" ] && t=$HI
     r0=$(( bx0 + 22 )); r1=$(( bx1 - 22 ))           # keep the ring inside the bar, clear of the labels
     if [ "$HI" -gt "$LO" ]; then px=$(( r0 + (r1 - r0) * (t - LO) / (HI - LO) )); else px=$(( (r0 + r1) / 2 )); fi
     img "$DIR/fonts/ring.png" $(( px - 22 )) $(( by - 22 ))
-    txt "$REG" 32 294 $(( px - 60 )) $(( W - px - 60 )) c "now"
+    txt "$REG" 36 300 $(( px - 60 )) $(( W - px - 60 )) c "now"
   else
-    card_lines "$MG" "$MED" 130 "--°" "Weather needs Wi-Fi" ""
+    card_lines "$MG" "$MED" 140 "--°" "Weather needs Wi-Fi" ""
   fi
   # air quality
   if [ -n "$AQI" ]; then
-    card_lines $(( MG + KH )) "$MED" 130 "AQI $AQI" "$AQICAT" "${PM25:+PM2.5 $PM25}"
+    card_lines $(( MG + KH )) "$MED" 140 "AQI $AQI" "$AQICAT" "${PM25:+PM2.5 $PM25}"
   fi
   # next holiday
   if [ -f "$HOLFILE" ]; then
     Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
     if next_holiday; then
       case $HIN in 0) w="Today";; 1) w="Tomorrow";; *) w="in $HIN days";; esac
-      card_lines $(( MG + 2 * KH )) "$MED" 96 "$HNAME" "$HDAY" "$w"
+      card_lines $(( MG + 2 * KH )) "$MED" 104 "$HNAME" "$HDAY" "$w"
     else
-      card_lines $(( MG + 2 * KH )) "$MED" 96 "Holidays" "List needs updating" ""
+      card_lines $(( MG + 2 * KH )) "$MED" 104 "Holidays" "List needs updating" ""
     fi
+  fi
+}
+
+# ---- Full-screen views: tap a section of the landscape screen to see more ----------
+# Each view fills the screen; any tap (or VIEW_TIMEOUT seconds) brings the clock back.
+VW_M=56                                            # outer margin of the views
+rtxt() { # rtxt FONT MED|REG PX TOP RIGHT-EDGE TEXT: right-aligned text
+  txt "$1" "$3" "$4" $(( $5 - $(textw "$2" "$3" "$6") )) 0 l "$6"
+}
+wrap() { # wrap MED|REG PX MAXW TEXT -> the text as lines no wider than MAXW
+  _l=""
+  for _w in $4; do
+    _t="${_l:+$_l }$_w"
+    if [ -n "$_l" ] && [ "$(textw "$1" "$2" "$_t")" -gt "$3" ]; then echo "$_l"; _l=$_w; else _l=$_t; fi
+  done
+  [ -n "$_l" ] && echo "$_l"
+}
+hm() { # hm HHMM -> "6:58 AM" (or "06:58" with H24)
+  _h=$(num "$(echo "$1" | cut -c1-2)"); _m=$(echo "$1" | cut -c3-4)
+  if [ "$H24" = 1 ]; then printf '%02d:%s' "$_h" "$_m"
+  else _a=AM; [ "$_h" -ge 12 ] && _a=PM; _h=$(( (_h + 11) % 12 + 1 )); echo "$_h:$_m $_a"; fi
+}
+hlabel() { # hlabel HH -> "3 PM" (or "15:00")
+  _h=$(num "$1")
+  if [ "$H24" = 1 ]; then printf '%02d:00' "$_h"
+  else _a=AM; [ "$_h" -ge 12 ] && _a=PM; echo "$(( (_h + 11) % 12 + 1 )) $_a"; fi
+}
+word() { echo "$2" | awk -v n="$1" '{ print $n }'; }   # word N LIST
+view_title() { # view_title TITLE: heading, a hint on the right, a line under both
+  txt "$SEMI" 64 30 "$VW_M" 0 l "$1"
+  rtxt "$REG" REG 42 46 $(( W - VW_M )) "Tap anywhere to go back"
+  box 124 "$VW_M" $(( W - 2 * VW_M )) 3 BLACK
+}
+nodata() { txt "$MED" 72 480 0 0 c "$1"; }
+
+view_time() {
+  if [ "$H24" = 1 ]; then hh=$(date +%H); ap=""; else hh=$(num "$(date +%I)"); ap="  ·  $(date +%p)"; fi
+  txt "$BEBAS" 660 12 0 0 c "$hh:$(date +%M)"
+  txt "$SEMI" 88 562 0 0 c "$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B %Y')$ap"
+  y=$(date +%Y); doy=$(num "$(date +%j)"); len=365
+  if [ $((y % 4)) -eq 0 ] && { [ $((y % 100)) -ne 0 ] || [ $((y % 400)) -eq 0 ]; }; then len=366; fi
+  left=$(( len - doy ))
+  case $left in 0) lt="last day of the year";; 1) lt="1 day left";; *) lt="$left days left";; esac
+  txt "$REG" 62 712 0 0 c "Week $(num "$(date +%V)")  ·  Day $doy of $len  ·  $lt"
+  load_weather
+  if [ -n "$SR" ] && [ -n "$SS" ]; then
+    m=$(( $(num "$(echo "$SS" | cut -c1-2)") * 60 + $(num "$(echo "$SS" | cut -c3-4)") - $(num "$(echo "$SR" | cut -c1-2)") * 60 - $(num "$(echo "$SR" | cut -c3-4)") ))
+    txt "$REG" 62 812 0 0 c "Sunrise $(hm "$SR")  ·  Sunset $(hm "$SS")"
+    txt "$REG" 62 912 0 0 c "$((m / 60)) h $((m % 60)) min of daylight"
+  fi
+}
+
+view_weather() {
+  view_title "Weather"
+  load_weather
+  [ -n "$T" ] || { nodata "Weather needs Wi-Fi"; return; }
+  # now: temperature, condition, feels like, today's range; on the right four figures
+  tt="${T}°"; txt "$MED" 220 126 "$VW_M" 0 l "$tt"
+  cx=$(( VW_M + $(textw MED 220 "$tt") + 40 )); cr=$(( 830 - cx ))
+  cond=$(condition "$C"); txt "$SEMI" "$(fitpx MED 76 "$cr" "$cond")" 166 "$cx" 0 l "$cond"
+  txt "$REG" "$(fitpx REG 54 "$cr" "Feels like ${FL}°")" 262 "$cx" 0 l "Feels like ${FL}°"
+  txt "$REG" "$(fitpx REG 54 "$cr" "High ${HI}°  ·  Low ${LO}°")" 336 "$cx" 0 l "High ${HI}°  ·  Low ${LO}°"
+  i=0
+  for s in "Humidity|${HU}%" "Wind|${WS} km/h" "Sunrise|$(hm "$SR")" "Sunset|$(hm "$SS")"; do
+    x=$(( 860 + (i % 2) * 280 )); y=$(( 150 + (i / 2) * 150 ))
+    txt "$REG" 44 "$y" "$x" 0 l "${s%%|*}"
+    txt "$MED" "$(fitpx MED 64 260 "${s#*|}")" $(( y + 52 )) "$x" 0 l "${s#*|}"
+    i=$((i + 1))
+  done
+  box 448 "$VW_M" $(( W - 2 * VW_M )) 2 BLACK
+  # next 12 hours: time, temperature, and a bar for the chance of rain
+  rain=0; for p in $HP; do [ "$p" != - ] && [ "$p" -gt 0 ] && rain=1; done
+  txt "$SEMI" 46 466 "$VW_M" 0 l "Next 12 hours"
+  [ $rain = 1 ] && rtxt "$REG" REG 42 470 $(( W - VW_M )) "Bars: chance of rain"
+  [ $rain = 0 ] && txt "$REG" 48 700 0 0 c "No rain expected in the next 12 hours"
+  cw=$(( (W - 2 * VW_M) / 12 ))
+  i=1
+  while [ $i -le 12 ]; do
+    h=$(word $i "$HH"); [ -n "$h" ] || break
+    x=$(( VW_M + (i - 1) * cw )); r=$(( W - x - cw ))
+    hl=$(hlabel "$h"); txt "$REG" "$(fitpx REG 40 $(( cw - 8 )) "$hl")" 540 "$x" "$r" c "$hl"
+    txt "$MED" 58 592 "$x" "$r" c "$(word $i "$HT")°"
+    if [ $rain = 1 ]; then
+      p=$(word $i "$HP"); [ "$p" = - ] && p=0
+      bh=$(( p * 90 / 100 )); [ $bh -lt 3 ] && bh=3
+      box $(( 772 - bh )) $(( x + cw / 2 - 18 )) 36 "$bh" BLACK
+      txt "$REG" 36 780 "$x" "$r" c "$p%"
+    fi
+    i=$((i + 1))
+  done
+  box 836 "$VW_M" $(( W - 2 * VW_M )) 2 BLACK
+  # next three days
+  dw=$(( (W - 2 * VW_M) / 3 ))
+  i=2
+  while [ $i -le 4 ]; do
+    d=$(word $i "$DD"); [ -n "$d" ] || break
+    dy=$(num "$(echo "$d" | cut -c9-10)"); dm=$(num "$(echo "$d" | cut -c6-7)")
+    x=$(( VW_M + (i - 2) * dw ))
+    dn=$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$(echo "$d" | cut -c1-4)" "$dm" "$dy") + 1 )))
+    [ $i = 2 ] && dn=Tomorrow
+    txt "$SEMI" 52 852 "$x" 0 l "$dn  $(word $i "$DHI")° / $(word $i "$DLO")°"
+    ct="$(condition "$(word $i "$DC")")  ·  Rain $(word $i "$DP")%"
+    txt "$REG" "$(fitpx REG 44 $(( dw - 30 )) "$ct")" 930 "$x" 0 l "$ct"
+    i=$((i + 1))
+  done
+}
+
+aqi_advice() { # what the category means for health (India CPCB / US EPA wording, shortened)
+  case "$1" in
+    Good) echo "Air is clean. Minimal impact on health.";;
+    Satisfactory) echo "Minor breathing discomfort for sensitive people.";;
+    Moderate) if [ "$AQI_SCALE" = india ]; then echo "Breathing discomfort for people with lung or heart disease, children and older adults."
+              else echo "Acceptable; a few very sensitive people may be affected."; fi;;
+    Poor) echo "Breathing discomfort for most people on long exposure.";;
+    "Very Poor") echo "Breathing illness on long exposure. Limit time outdoors.";;
+    Severe) echo "Affects healthy people too. Stay indoors if you can.";;
+    "Unhealthy for some") echo "People with lung or heart disease, children and older adults should limit time outdoors.";;
+    Unhealthy) echo "Everyone may feel effects. Limit long or hard exertion outdoors.";;
+    "Very Unhealthy") echo "Health alert: everyone should avoid long time outdoors.";;
+    Hazardous) echo "Emergency conditions. Stay indoors.";;
+  esac
+}
+view_aqi() {
+  view_title "Air quality"
+  load_weather
+  [ -n "$AQI" ] || { nodata "Air quality needs Wi-Fi"; return; }
+  txt "$MED" 190 120 "$VW_M" 0 l "AQI $AQI"
+  txt "$SEMI" 76 300 "$VW_M" 0 l "$AQICAT"
+  y=388
+  wrap REG 46 780 "$(aqi_advice "$AQICAT")" | head -3 | while IFS= read -r l; do
+    txt "$REG" 46 "$y" "$VW_M" 0 l "$l"; y=$(( y + 56 ))
+  done
+  # the two pollutants (24-hour averages); with the Indian scale, each one's own index
+  x=900; y=146
+  for p in "PM2.5|$PM25|$SI25" "PM10|$PM10|$SI10"; do
+    n=${p%%|*}; r=${p#*|}; v=${r%%|*}; si=${r#*|}; [ -n "$v" ] || continue
+    txt "$SEMI" 46 "$y" "$x" 0 l "$n  ·  24 h average"
+    txt "$MED" 76 $(( y + 56 )) "$x" 0 l "$v µg/m³"
+    if [ "$AQI_SCALE" = india ] && [ -n "$si" ]; then
+      ex=""; [ "$si" -ge "$AQI" ] && ex="  ·  sets the AQI"
+      txt "$REG" 44 $(( y + 152 )) "$x" 0 l "index $si$ex"
+    fi
+    y=$(( y + 222 ))
+  done
+  box 600 "$VW_M" $(( W - 2 * VW_M )) 2 BLACK
+  # PM2.5 hour by hour, with the 24-hour safe limit as a dashed line
+  lim=60; [ "$AQI_SCALE" = india ] || lim=35
+  txt "$SEMI" 46 618 "$VW_M" 0 l "PM2.5, last 24 hours"
+  rtxt "$REG" REG 42 622 $(( W - VW_M )) "dashed line: safe limit $lim"
+  n=$(echo $AP | wc -w); [ "$n" -gt 0 ] || return
+  mx=$lim; for v in $AP; do [ "$v" != - ] && [ "$v" -gt "$mx" ] && mx=$v; done
+  mx=$(( mx * 112 / 100 ))
+  base=976; ch=270; sw=$(( (W - 2 * VW_M) / n )); bw=$(( sw * 62 / 100 ))
+  i=1
+  for v in $AP; do
+    x=$(( VW_M + (i - 1) * sw ))
+    if [ "$v" != - ]; then
+      bh=$(( v * ch / mx )); [ $bh -lt 3 ] && bh=3
+      box $(( base - bh )) $(( x + (sw - bw) / 2 )) "$bw" "$bh" BLACK
+    fi
+    h=$(word $i "$AH")
+    [ $(( (n - i) % 6 )) -eq 0 ] && txt "$REG" 40 990 $(( x - 60 )) $(( W - x - sw - 60 )) c "$( [ $i = "$n" ] && echo Now || hlabel "$h")"
+    i=$((i + 1))
+  done
+  ly=$(( base - lim * ch / mx )); x=$VW_M
+  while [ $x -lt $(( W - VW_M )) ]; do box "$ly" "$x" 14 3 BLACK; x=$(( x + 28 )); done
+  box "$base" "$VW_M" $(( W - 2 * VW_M )) 2 BLACK
+}
+
+view_holidays() {
+  view_title "Upcoming holidays"
+  Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
+  k=$(printf '%04d-%02d-%02d' "$Y" "$M" "$D")
+  cw=$(( (W - 2 * VW_M - 80) / 2 )); rh=228
+  i=0
+  grep '^[0-9]' "$HOLFILE" | sort | awk -v k="$k" '$1 >= k' | head -8 > /tmp/tableclock.hols
+  while IFS= read -r line; do
+    hd=${line%% *}; name=${line#* }
+    hy=${hd%%-*}; hmo=${hd#*-}; hmo=$(num "${hmo%-*}"); hdd=$(num "${hd##*-}")
+    in=$(( $(jdn "$hy" "$hmo" "$hdd") - $(jdn "$Y" "$M" "$D") ))
+    case $in in 0) w="today";; 1) w="tomorrow";; *) w="in $in days";; esac
+    x=$(( VW_M + (i / 4) * (cw + 80) )); y=$(( 150 + (i % 4) * rh ))
+    mon=$(echo "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec" | cut -d' ' -f"$hmo")
+    wd=$(echo "Sunday Monday Tuesday Wednesday Thursday Friday Saturday" | cut -d' ' -f$(( $(dow "$hy" "$hmo" "$hdd") + 1 )))
+    txt "$MED" 120 $(( y - 8 )) "$x" $(( W - x - 150 )) c "$hdd"
+    txt "$SEMI" 44 $(( y + 122 )) "$x" $(( W - x - 150 )) c "$(echo "$mon" | tr a-z A-Z)"
+    tx=$(( x + 178 ))
+    txt "$SEMI" "$(fitpx MED 62 $(( cw - 178 )) "$name")" $(( y + 12 )) "$tx" 0 l "$name"
+    txt "$REG" "$(fitpx REG 50 $(( cw - 178 )) "$wd  ·  $w")" $(( y + 100 )) "$tx" 0 l "$wd  ·  $w"
+    i=$((i + 1))
+  done < /tmp/tableclock.hols
+  rm -f /tmp/tableclock.hols
+  [ $i -gt 0 ] || nodata "Holiday list needs updating"
+  [ $i -gt 4 ] && box 160 $(( VW_M + cw + 39 )) 3 $(( 4 * rh - 70 )) BLACK
+}
+
+view_calendar() {
+  Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
+  view_title "$(date '+%B %Y')"
+  cell=$(( (W - 2 * VW_M) / 7 )); cx=$(( (W - 7 * cell) / 2 ))
+  [ "$WEEK_START" = mon ] && days="Mon Tue Wed Thu Fri Sat Sun" || days="Sun Mon Tue Wed Thu Fri Sat"
+  i=0
+  for n in $days; do
+    txt "$MED" 48 146 $(( cx + i * cell )) $(( W - cx - (i + 1) * cell )) c "$n"; i=$((i + 1))
+  done
+  first=$(slot1 "$Y" "$M"); last=$(mdays "$Y" "$M")
+  rows=$(( (first + last + 6) / 7 )); top=216; rh=$(( (H - 24 - top) / rows ))
+  hpx=40; lh=44; [ $rows -ge 6 ] && { hpx=34; lh=38; }
+  nl=$(( (rh - 92) / lh )); [ $nl -gt 2 ] && nl=2          # holiday lines that fit under a date
+  d=1; slot=$first
+  while [ $d -le "$last" ]; do
+    x=$(( cx + (slot % 7) * cell )); y=$(( top + (slot / 7) * rh )); r=$(( W - x - cell ))
+    if [ $d -eq "$D" ]; then   # today: a black frame round the day
+      box $(( y + 2 )) $(( x + 6 )) $(( cell - 12 )) 5 BLACK; box $(( y + rh - 7 )) $(( x + 6 )) $(( cell - 12 )) 5 BLACK
+      box $(( y + 2 )) $(( x + 6 )) 5 $(( rh - 4 )) BLACK; box $(( y + 2 )) $(( x + cell - 11 )) 5 $(( rh - 4 )) BLACK
+    fi
+    txt "$MED" 74 $(( y + 8 )) "$x" "$r" c "$d"
+    if [ -f "$HOLFILE" ] && [ $nl -gt 0 ]; then
+      hn=$(grep "^$(printf '%04d-%02d-%02d' "$Y" "$M" "$d") " "$HOLFILE" | head -1 | cut -d' ' -f2-)
+      if [ -n "$hn" ]; then
+        ly=$(( y + 92 ))
+        wrap REG $hpx $(( cell - 16 )) "$hn" | head -$nl | while IFS= read -r l; do
+          txt "$REG" "$(fitpx REG $hpx $(( cell - 16 )) "$l")" "$ly" "$x" "$r" c "$l"; ly=$(( ly + lh ))
+        done
+      fi
+    fi
+    d=$((d + 1)); slot=$((slot + 1))
+  done
+}
+
+draw_view() { # draw_view NAME: one of the full-screen views
+  layout
+  box 0 0 "$W" "$H" WHITE
+  case "$1" in
+    time) view_time;; weather) view_weather;; aqi) view_aqi;;
+    holidays) view_holidays;; calendar) view_calendar;;
+  esac
+}
+section_at() { # section_at X Y -> which part of the landscape screen is there
+  if [ "$1" -lt "$LW" ]; then
+    if [ "$2" -lt $(( CDOW - 20 )) ]; then echo time; else echo calendar; fi
+  elif [ "$2" -lt $(( MG + KH )) ]; then echo weather
+  elif [ "$2" -lt $(( MG + 2 * KH )) ]; then echo aqi
+  elif [ -f "$HOLFILE" ]; then echo holidays
   fi
 }
 
@@ -414,15 +686,27 @@ readev() { # print "type code value" for one 16-byte input_event from fd 3
   if [ "$OD" = 1 ]; then set -- $(dd bs=16 count=1 <&3 2>/dev/null | od -An -tu2)
   else set -- $(dd bs=16 count=1 <&3 2>/dev/null | hexdump -v -e '8/2 "%u " "\n"'); fi
   # type code value, then time in ms (seconds kept mod 100000 to fit 32-bit maths)
-  [ $# -ge 8 ] && echo "$5 $6 $7 $(( ($1 + $2 * 65536) % 100000 * 1000 + ($3 + $4 * 65536) / 1000 ))"
+  [ $# -ge 8 ] && echo "$5 $6 $7 $(( ($1 + $2 * 65536) % 100000 * 1000 + ($3 + $4 * 65536) / 1000 ))"  2>/dev/null   # quiet if the clock that started us is gone
 }
 on_tap() { # $1,$2 raw touch position, $3 press duration in ms
   tx=$1; ty=$2; held=$3
   log "touch raw=$tx,$ty held=${held}ms"
-  if [ "$held" -ge "$LONGPRESS" ]; then   # long press anywhere -> rotate
+  if [ "$LONGPRESS" -gt 0 ] && [ "$held" -ge "$LONGPRESS" ]; then   # long press anywhere -> rotate
     touch "$ROTFLAG"; seen=""; return
   fi
-  [ -n "$POWERDEV" ] && return            # the power button exits instead
+  if [ -n "$POWERDEV" ]; then             # the power button exits, so taps open views
+    now=$(date +%s); [ $((now - START)) -ge 3 ] || return
+    case "$(cat /tmp/tableclock.rot 2>/dev/null)" in   # raw touch is in upright-portrait pixels
+      0) sx=$ty; sy=$(( 1071 - tx ));;
+      2) sx=$(( 1447 - ty )); sy=$tx;;
+      *) return;;                         # views are landscape only
+    esac
+    if [ "$(cat "$VIEWCUR" 2>/dev/null)" != main ]; then v=main
+    else ORIENT=landscape; W=1448; H=1072; layout; v=$(section_at "$sx" "$sy"); fi
+    log "tap at $sx,$sy -> ${v:-nothing}"
+    [ -n "$v" ] && { echo "$v" > "$VIEWFLAG.$$" && mv "$VIEWFLAG.$$" "$VIEWFLAG"; }
+    return
+  fi
   now=$(date +%s); [ $((now - START)) -ge 10 ] || return
   keep=""
   for t in $seen; do [ $((now - t)) -lt 5 ] && keep="$keep $t"; done
@@ -468,7 +752,8 @@ touch_loop() {
 
 # ---- Preview mode (used on the Mac to render the layout) -----------------------------
 if [ -n "$PREVIEW" ]; then
-  apply_orientation; [ -n "$PREVIEW_WEATHER" ] && update_weather >&2; draw_all; refresh; exit 0
+  apply_orientation; [ -n "$PREVIEW_WEATHER" ] && update_weather >&2
+  if [ -n "$PREVIEW_VIEW" ]; then draw_view "$PREVIEW_VIEW"; else draw_all; fi; refresh; exit 0
 fi
 
 # ---- Main -----------------------------------------------------------------------------
@@ -476,7 +761,7 @@ cleanup() {
   log "stopping"
   touch /tmp/tableclock.exited   # tells the watchdog this was on purpose
   for p in $PIDS; do kill "$p" 2>/dev/null; done
-  rm -f "$STOP" "$ROTFLAG"
+  rm -f "$STOP" "$ROTFLAG" "$VIEWFLAG" "$VIEWCUR"
   echo 3 > /sys/class/graphics/fb0/rotate 2>/dev/null
   lipc-set-prop com.lab126.powerd preventScreenSaver 0
   start lab126_gui 2>/dev/null || /etc/init.d/framework start 2>/dev/null
@@ -486,7 +771,8 @@ cleanup() {
 log "start"
 echo $$ > /tmp/tableclock.pid
 date +%s > /tmp/tableclock.alive.$$ && mv /tmp/tableclock.alive.$$ /tmp/tableclock.alive   # heartbeat for bin/watchdog.sh
-rm -f "$STOP" "$ROTFLAG" "$RESTART"
+rm -f "$STOP" "$ROTFLAG" "$RESTART" "$VIEWFLAG"
+VIEW=main; echo main > "$VIEWCUR"
 
 # At boot, let the Kindle UI finish loading first (its loading bar would draw
 # over the clock): wait until the device has been up for 120 s.
@@ -547,7 +833,18 @@ while [ ! -f "$STOP" ]; do
   if [ -f "$ROTFLAG" ]; then
     rm -f "$ROTFLAG"
     ROT=$(( (ROT + 1) % 4 ))
+    VIEW=main; echo main > "$VIEWCUR"
     apply_orientation; draw_all; refresh flash
+  fi
+  if [ -f "$VIEWFLAG" ]; then   # a tap: open a section full screen, or go back to the clock
+    v=$(cat "$VIEWFLAG"); rm -f "$VIEWFLAG"
+    if [ "$v" = main ]; then VIEW=main; draw_all
+    else VIEW=$v; VIEWAT=$(date +%s); draw_view "$VIEW"; fi
+    echo "$VIEW" > "$VIEWCUR"; refresh flash; log "view: $VIEW"
+  fi
+  # Views go back by themselves after VIEW_TIMEOUT; the big clock stays until tapped.
+  if [ "$VIEW" != main ] && [ "$VIEW" != time ] && [ $(( $(date +%s) - VIEWAT )) -ge "$VIEW_TIMEOUT" ]; then
+    echo main > "$VIEWFLAG"; sleep 1; continue
   fi
   now=$(date +%H%M)
   if [ "$now" != "$lastmin" ]; then
@@ -557,14 +854,16 @@ while [ ! -f "$STOP" ]; do
       kill -0 "$p" 2>/dev/null || { log "helper $p died; exiting for the watchdog"
         for q in $PIDS; do kill "$q" 2>/dev/null; done; exit 1; }
     done
-    if [ "$(date +%d)" != "$lastday" ] || [ $((n % FLASH_EVERY)) -eq 0 ]; then
+    if [ "$VIEW" != main ]; then
+      [ "$VIEW" = time ] && { draw_view time; refresh; }
+    elif [ "$(date +%d)" != "$lastday" ] || [ $((n % FLASH_EVERY)) -eq 0 ]; then
       lastday=$(date +%d); draw_all; refresh flash
     elif [ "$WEATHER" -nt "$DRAWN" ]; then
       draw_all; refresh
     else
       draw_time; refresh_time
     fi
-  elif [ "$WEATHER" -nt "$DRAWN" ]; then
+  elif [ "$VIEW" = main ] && [ "$WEATHER" -nt "$DRAWN" ]; then
     draw_all; refresh
   fi
   sleep 1

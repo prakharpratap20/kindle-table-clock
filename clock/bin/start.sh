@@ -13,7 +13,10 @@ detach() { # detach CMD... : run in the background, out of KUAL's or the caller'
   if command -v setsid >/dev/null 2>&1; then setsid nohup "$@" < /dev/null &
   else nohup "$@" < /dev/null & fi
 }
-detach /bin/sh "$RUN/bin/clock.sh" > "$SRC/clock.log" 2>&1
+# Append mode, so a process left from the previous run can't write into the middle
+# of the new log (that left a gap of zero bytes).
+: > "$SRC/clock.log"
+detach /bin/sh "$RUN/bin/clock.sh" >> "$SRC/clock.log" 2>&1
 echo $! > /tmp/tableclock.pid
 # The watchdog runs from its own copy (start.sh replaces $RUN); restart it if it
 # isn't running or the extension has a newer version.
