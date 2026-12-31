@@ -31,6 +31,8 @@ while sleep "${WD_EVERY:-60}"; do
     log "clock $why; too many restarts, giving up and starting the Kindle UI"
     touch /tmp/tableclock.exited
     echo 3 > /sys/class/graphics/fb0/rotate 2>/dev/null
+    # the clock was stopped while reconnecting Wi-Fi (wifi_reconnect in clock.sh): turn it back on
+    [ -f "$SRC/wifi_off" ] && lipc-set-prop com.lab126.cmd wirelessEnable 1 && rm -f "$SRC/wifi_off"
     lipc-set-prop com.lab126.powerd preventScreenSaver 0
     start lab126_gui 2>/dev/null || /etc/init.d/framework start 2>/dev/null
     exit 0

@@ -173,12 +173,11 @@ hours() { echo "$1" | tr ',' '\n' | cut -c12-13 | tr '\n' ' '; }   # ISO times -
 avg() { echo "$1" | tr ',' '\n' | awk '$1 != "" && $1 != "null" { s += $1; n++ } END { if (n) printf "%.1f", s / n }'; }
 
 update_weather() {
-  url="http://api.open-meteo.com/v1/forecast?latitude=$LAT&longitude=$LON&current=temperature_2m,weather_code,relative_humidity_2m,apparent_temperature,wind_speed_10m&hourly=temperature_2m,precipitation_probability&forecast_hours=12&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset&forecast_days=4&timezone=auto"
+  url="http://api.open-meteo.com/v1/forecast?latitude=$LAT&longitude=$LON&current=temperature_2m,weather_code,relative_humidity_2m,apparent_temperature,wind_speed_10m,is_day&hourly=temperature_2m,precipitation_probability&forecast_hours=12&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset&forecast_days=4&timezone=auto"
   j=$(fetch "$url" 2>/dev/null)
   cur=${j#*\"current\":\{}; cur=${cur%%\}*}
   t=$(echo "$cur" | sed -n 's/.*"temperature_2m":\([-0-9.]*\).*/\1/p')
   [ -n "$t" ] || { log "weather fetch failed"; return 1; }
-  date +%s > "$WEATHER_OK.tmp" && mv "$WEATHER_OK.tmp" "$WEATHER_OK"
   dy=${j#*\"daily\":\{}; dy=${dy%%\}*}
   dmax=$(arr "$dy" temperature_2m_max); dmin=$(arr "$dy" temperature_2m_min)
   hr=${j#*\"hourly\":\{}; hr=${hr%%\}*}
@@ -187,6 +186,7 @@ update_weather() {
     kv C "$(echo "$cur" | sed -n 's/.*"weather_code":\([0-9]*\).*/\1/p')"
     kv HU "$(round "$(echo "$cur" | sed -n 's/.*"relative_humidity_2m":\([0-9.]*\).*/\1/p')")"
     kv HI "$(round "$(nth "$dmax" 1)")"; kv LO "$(round "$(nth "$dmin" 1)")"
+    kv ID "$(echo "$cur" | sed -n 's/.*"is_day":\([01]\).*/\1/p')"
     # for the full-screen weather view: feels like, wind, sun, next 12 hours, next 3 days
     kv FL "$(round "$(echo "$cur" | sed -n 's/.*"apparent_temperature":\([-0-9.]*\).*/\1/p')")"
     kv WS "$(round "$(echo "$cur" | sed -n 's/.*"wind_speed_10m":\([0-9.]*\).*/\1/p')")"
@@ -210,14 +210,17 @@ update_weather() {
         [ -n "$p10" ] && kv PM10 "$(round "$p10")"
         [ "$AQI_SCALE" = india ] && { kv SI25 "$(india_aqi "$p25" 0)"; kv SI10 "$(india_aqi 0 "$p10")"; }
         kv AH "$(hours "$(arr "$aqh" time)")"; kv AP "$(rlist "$(arr "$aqh" pm2_5)")"; }
+      :   # no air quality is not a failure: keep the weather
     fi
   } > "$WEATHER.tmp" || return 1
   # Only replace the file (which triggers a redraw) when a value actually changed.
   if [ -f "$WEATHER" ] && [ "$(cat "$WEATHER.tmp")" = "$(cat "$WEATHER")" ]; then
     rm -f "$WEATHER.tmp"; log "weather unchanged"
   else
-    mv "$WEATHER.tmp" "$WEATHER"; log "weather ${t}C aqi=${v:-?} (changed)"
+    mv "$WEATHER.tmp" "$WEATHER" || return 1
+    log "weather ${t}C aqi=${v:-?} (changed)"
   fi
+  date +%s > "$WEATHER_OK.tmp" && mv "$WEATHER_OK.tmp" "$WEATHER_OK"
 }
 # ---- Updates over Wi-Fi --------------------------------------------------------------
 # Every SYNC_EVERY seconds, ask SYNC_HOST (tools/sync-server.py on a computer) for its
@@ -270,6 +273,7 @@ sync_loop() {
 # answers (then the problem is the internet or the weather service).
 wifi_on() { lipc-set-prop com.lab126.cmd wirelessEnable 1 && rm -f "$WIFIOFF"; }
 wifi_reconnect() {
+  [ -f "$WIFIOFF" ] && wifi_on               # we turned it off ourselves: not airplane mode
   [ "$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 1 ] || { log "wifi: off (airplane mode), leaving it"; return; }
   gw=$(route -n 2>/dev/null | awk '$1 == "0.0.0.0" { print $2; exit }')
   if [ -n "$gw" ] && ping -c 3 "$gw" >/dev/null 2>&1; then log "wifi: router answers, not reconnecting"; return; fi
@@ -281,9 +285,9 @@ wifi_reconnect() {
   log "wifi: state $(lipc-get-prop com.lab126.wifid cmState 2>/dev/null) after ${k}s"
 }
 weather_loop() { # after a failed fetch retry sooner; reconnect Wi-Fi on the 3rd failure, then about hourly
-  [ -f "$WIFIOFF" ] && { log "wifi: finishing an interrupted reconnect"; wifi_on; }
   fails=0
   while [ ! -f "$STOP" ]; do
+    [ -f "$WIFIOFF" ] && { log "wifi: finishing an interrupted reconnect"; wifi_on; }
     if update_weather; then fails=0; sleep "$WEATHER_EVERY"; continue; fi
     fails=$((fails + 1))
     if [ $((fails % 12)) -eq 3 ]; then wifi_reconnect; sleep 10
@@ -306,7 +310,9 @@ condition() { # long name, for the main line
 }
 icon() { # the symbol in fonts/weather/ for a weather code; sun or moon by today's sunrise and sunset
   dn=day; now=$(date +%H%M)
-  [ -n "$SR" ] && [ -n "$SS" ] && { [ "$now" -lt "$SR" ] || [ "$now" -ge "$SS" ]; } && dn=night
+  if [ -z "$SR" ] || [ -z "$SS" ] || [ "$SR" = "$SS" ]; then [ "$ID" = 0 ] && dn=night     # the sun stays up or down all day
+  elif [ "$SR" -lt "$SS" ]; then { [ "$now" -lt "$SR" ] || [ "$now" -ge "$SS" ]; } && dn=night
+  else [ "$now" -ge "$SS" ] && [ "$now" -lt "$SR" ] && dn=night; fi                        # sets after midnight
   case "$1" in
     0) echo "clear-$dn";; 1|2) echo "partly-$dn";; 3) echo cloudy;; 45|48) echo fog;;
     51|53|55|56|57) echo drizzle;; 61|63|65|66|67|80|81|82) echo rain;;
@@ -314,7 +320,7 @@ icon() { # the symbol in fonts/weather/ for a weather code; sun or moon by today
   esac
 }
 load_weather() {
-  T=""; AQI=""; PM25=""
+  T=""; AQI=""; PM25=""; ID=""
   [ -f "$WEATHER" ] && . "$WEATHER"
 }
 draw_weather() {

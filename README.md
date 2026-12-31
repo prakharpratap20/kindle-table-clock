@@ -224,6 +224,16 @@ then draws them with Pillow. Sizes and positions are in the `layout()` function 
 rows. If you change the calendar's text size, regenerate the "today" highlight images
 with `python3 tools/make_today_images.py`.
 
+## Tests
+
+```sh
+python3 -m unittest discover tests      # about a minute; Python 3 only, no Kindle needed
+```
+
+They run the real scripts in a temporary folder with stand-ins for the Kindle's tools
+(`tests/harness.py`): time, calendar, holidays, weather, air quality, countdown, views,
+touch, Wi-Fi reconnect, updates over Wi-Fi, start-up and the watchdog.
+
 ## Credits
 
 - Jailbreak: [WinterBreak](https://github.com/KindleModding/WinterBreak) and the

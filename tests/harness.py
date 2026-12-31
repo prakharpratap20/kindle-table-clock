@@ -1,0 +1,142 @@
+"""Runs functions of the real clock.sh on a computer, in a throwaway folder.
+
+Everything above clock.sh's "Preview mode" line (settings and functions) is loaded with
+its device paths (/tmp, /mnt/us, /sys, /etc) moved into the sandbox. Stand-ins replace
+date (a fixed time), fbink (records the drawing calls), curl, lipc, route and ping.
+"""
+import calendar, json, os, re, shutil, subprocess, tempfile, time, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CLOCK = os.path.join(ROOT, "clock")
+SHELL = shutil.which("dash") or "/bin/sh"     # close to the Kindle's busybox sh
+
+STUBS = {
+    "date": 'if /bin/date -r 0 +%s >/dev/null 2>&1; then exec /bin/date -r "$FAKE_NOW" "$@"\n'
+            'else exec /bin/date -d "@$FAKE_NOW" "$@"; fi',
+    "fbink": 'printf "%s\\037" "$@" >> "$BOX/calls"; echo >> "$BOX/calls"',
+    # canned answers: $BOX/forecast.json and $BOX/air.json; no file = no network
+    "curl": 'for u; do :; done; echo "$u" >> "$BOX/urls"\n'
+            'case "$u" in *air-quality*) cat "$BOX/air.json";; *) cat "$BOX/forecast.json";; esac 2>/dev/null',
+    "lipc-get-prop": 'case $2 in wirelessEnable) cat "$BOX/wifi";; cmState) cat "$BOX/state";; esac',
+    "lipc-set-prop": 'echo "set $2=$3" >> "$BOX/lipc"; [ "$2" = wirelessEnable ] && echo "$3" > "$BOX/wifi"; exit 0',
+    "route": 'echo "0.0.0.0 10.0.0.1 0.0.0.0 UG"',
+    "ping": '[ -f "$BOX/router" ]',
+    "mntroot": "exit 0",
+}
+
+
+def forecast(**kw):
+    v = dict(t=5.5, code=1, hum=77, feels=1.4, wind=15.8, hi=7.1, lo=4.2, day=1)
+    v.update(kw)
+    return json.dumps({
+        "current_units": {"temperature_2m": "°C"},
+        "current": {"time": "2026-12-31T06:30", "temperature_2m": v["t"], "weather_code": v["code"],
+                    "relative_humidity_2m": v["hum"], "apparent_temperature": v["feels"], "wind_speed_10m": v["wind"], "is_day": v["day"]},
+        "hourly_units": {"temperature_2m": "°C"},
+        "hourly": {"time": ["2026-12-31T%02d:00" % h for h in range(6, 18)],
+                   "temperature_2m": [5.4, -0.6] + [6.0] * 10,
+                   "precipitation_probability": [0, None] + [40] * 10},
+        "daily_units": {"sunrise": "iso8601"},
+        "daily": {"time": ["2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"],
+                  "temperature_2m_max": [v["hi"], 5.0, 4.2, 4.7], "temperature_2m_min": [v["lo"], 1.8, 1.1, -0.2],
+                  "weather_code": [51, 71, 3, 51], "precipitation_probability_max": [29, 96, 2, 10],
+                  "sunrise": ["2026-12-31T07:10"] * 4, "sunset": ["2026-12-31T17:35"] * 4},
+    }, separators=(",", ":"), ensure_ascii=False)
+
+
+def air(pm25=45, pm10=80, us=112):
+    return json.dumps({"current": {"time": "x", "us_aqi": us},
+                       "hourly": {"time": ["2026-12-31T%02d:00" % (h % 24) for h in range(25)],
+                                  "pm2_5": [pm25] * 24 + [None], "pm10": [pm10] * 24 + [None]}}, separators=(",", ":"))
+
+
+def epoch(s):       # "2026-12-31 06:30", read as UTC (the tests run with TZ=UTC0)
+    return calendar.timegm(time.strptime(s, "%Y-%m-%d %H:%M"))
+
+
+class Call:
+    """One fbink call: kind is text, box, image or refresh."""
+    def __init__(self, a):
+        self.args, self.text, self.color = a, None, None
+        kv = lambda s: dict(p.split("=", 1) if "=" in p else (p, "") for p in s.split(","))
+        self.kind, self.o = "refresh", {}
+        for i, x in enumerate(a):
+            if x == "-t": self.kind, self.o, self.text = "text", kv(a[i + 1]), a[-1]
+            elif x == "-k": self.kind, self.o = "box", kv(a[i + 1])
+            elif x == "-g": self.kind, self.o = "image", kv(a[i + 1])
+            elif x == "-B": self.color = a[i + 1]
+
+    def __getattr__(self, k):
+        try: v = self.__dict__["o"][k]
+        except KeyError: raise AttributeError(k)
+        return int(v) if re.fullmatch(r"-?\d+", v) else v
+
+
+class ClockTest(unittest.TestCase):
+    NOW = "2026-12-31 06:30"
+    CONFIG = "AQI_SCALE=off; HOLIDAYS=off"
+
+    def setUp(self):
+        self.box = os.path.realpath(tempfile.mkdtemp(prefix="clocktest"))
+        self.addCleanup(shutil.rmtree, self.box, True)
+        self.dir, self.src = self.p("tmp/tableclock"), self.p("mnt/us/extensions/clock")
+        for d in ("bin", "tmp/tableclock", "mnt/us/extensions/clock/bin", "mnt/us/documents", "etc/upstart",
+                  "sys/class/graphics/fb0"):
+            os.makedirs(self.p(d))
+        for d in ("fonts", "holidays"):
+            os.symlink(os.path.join(CLOCK, d), os.path.join(self.dir, d))
+        for n, body in STUBS.items():
+            self.stub(n, body)
+        if not shutil.which("sha256sum"):
+            self.stub("sha256sum", 'exec shasum -a 256 "$@"')
+        self.put("wifi", "1\n"); self.put("state", "CONNECTED\n")
+        self.lib = self.p("lib.sh")
+        self.put("lib.sh", self.moved(os.path.join(CLOCK, "bin/clock.sh")).split("# ---- Preview mode")[0])
+
+    def p(self, rel): return os.path.join(self.box, rel)
+
+    def put(self, rel, text):
+        with open(self.p(rel), "w") as f: f.write(text)
+
+    def get(self, rel):
+        try:
+            with open(self.p(rel)) as f: return f.read()
+        except FileNotFoundError: return None
+
+    def stub(self, name, body):
+        self.put("bin/" + name, "#!/bin/sh\n" + body + "\n"); os.chmod(self.p("bin/" + name), 0o755)
+
+    def moved(self, path):      # a script with its device paths moved into the sandbox
+        with open(path) as f:
+            return re.sub(r"/(tmp|mnt/us|sys|etc)/", lambda m: f"{self.box}/{m.group(1)}/", f.read())
+
+    def env(self, now=None):
+        return dict(PATH=f"{self.box}/bin:/usr/bin:/bin:/usr/sbin:/sbin", BOX=self.box, HOME=self.box, TZ="UTC0",
+                    LC_ALL="C", FAKE_NOW=str(epoch(now or self.NOW)), FBINK=self.p("bin/fbink"), DIR=self.dir)
+
+    def sh(self, script, now=None, config="", timeout=20):
+        """Load clock.sh's functions, run script, return its output."""
+        self.put("tmp/tableclock/config.sh", f"TZ=UTC0; {self.CONFIG}\n{config}\n")
+        r = subprocess.run([SHELL, "-c", f'. "{self.lib}"\n{script}'], env=self.env(now), cwd=self.box,
+                           capture_output=True, timeout=timeout)
+        self.err = r.stderr.decode(errors="replace")
+        return r.stdout.decode(errors="replace").strip()
+
+    def weather(self, age=0, **kw):     # a saved weather file, fetched `age` seconds ago
+        v = dict(T=8, C=0, HU=77, HI=20, LO=6, FL=5, WS=9, SR="0710", SS="1735",
+                 HH="06 07 08 09 10 11 12 13 14 15 16 17", HT="5 -1 6 6 6 6 6 6 6 6 6 6", HP="0 - 40 40 40 40 40 40 40 40 40 40",
+                 DD="2026-12-31 2027-01-01 2027-01-02 2027-01-03", DHI="20 5 4 5", DLO="6 2 1 0", DC="0 71 3 51", DP="0 96 2 10")
+        v.update(kw)
+        self.put("tmp/tableclock/weather", "".join(f"{k}='{x}'\n" for k, x in v.items()))
+        self.put("tmp/tableclock/weather_ok", str(epoch(self.NOW) - age))
+
+    def draw(self, what="draw_all", rot=2, now=None, config=""):
+        """Run drawing code and return the fbink calls."""
+        self.put("calls", "")
+        self.put("mnt/us/extensions/clock/rotation", str(rot))
+        self.sh(f"apply_orientation; layout; {what}", now, config)
+        self.assertEqual(self.err, "")
+        return [Call(l.split("\037")[:-1]) for l in self.get("calls").splitlines()]
+
+    def texts(self, calls): return [c.text for c in calls if c.kind == "text"]
+    def images(self, calls): return [os.path.relpath(c.file, self.dir + "/fonts") for c in calls if c.kind == "image"]

@@ -1,0 +1,379 @@
+"""Time, calendar, holidays, weather, air quality, countdown, views and touch."""
+import calendar, datetime as dt, glob, os, struct, subprocess, unittest
+from harness import CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast
+
+DATES = [dt.date(2024, 2, 29), dt.date(2026, 12, 31), dt.date(2027, 1, 1), dt.date(2027, 3, 21), dt.date(2028, 2, 29), dt.date(2100, 3, 1)]
+WMO = [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]
+
+
+class Time(ClockTest):
+    def test_12_hour(self):
+        for now, digits, ap in (("2026-12-31 00:05", "12:05", "AM"), ("2026-12-31 09:08", "9:08", "AM"),
+                                ("2026-12-31 12:00", "12:00", "PM"), ("2026-12-31 23:59", "11:59", "PM")):
+            t = self.texts(self.draw("draw_time", now=now))
+            self.assertEqual(t, [digits, f"Thursday, 31 December  ·  {ap}"])
+
+    def test_24_hour(self):
+        self.assertEqual(self.texts(self.draw("draw_time", now="2027-01-01 00:05", config="H24=1")), ["00:05", "Friday, 1 January"])
+
+    def test_big_clock_view(self):
+        self.weather()
+        t = self.texts(self.draw("draw_view time"))
+        self.assertIn("Week 53  ·  Day 365 of 365  ·  last day of the year", t)
+        self.assertIn("Sunrise 7:10 AM  ·  Sunset 5:35 PM", t)
+        self.assertIn("10 h 25 min of daylight", t)
+        self.assertIn("Week 52  ·  Day 365 of 366  ·  1 day left", self.texts(self.draw("draw_view time", now="2028-12-30 10:00")))
+
+    def test_time_zone_from_config(self):
+        self.assertEqual(self.sh("date +%H:%M", config='TZ="IST-5:30"'), "12:00")
+
+
+class Calendar(ClockTest):
+    def test_date_maths(self):
+        out = self.sh("\n".join(f"echo $(dow {d.year} {d.month} {d.day}) $(mdays {d.year} {d.month}) $(jdn {d.year} {d.month} {d.day})" for d in DATES))
+        want = [f"{d.isoweekday() % 7} {calendar.monthrange(d.year, d.month)[1]} {d.toordinal() + 1721425}" for d in DATES]
+        self.assertEqual(out.splitlines(), want)
+        self.assertEqual(self.sh("mdays 1900 2; mdays 2000 2; mdays 2027 2"), "28\n29\n28")
+
+    def test_first_column_follows_week_start(self):     # 1 Dec 2026 is a Tuesday
+        self.assertEqual(self.sh("slot1 2026 12", config="WEEK_START=sun"), "2")
+        self.assertEqual(self.sh("slot1 2026 12", config="WEEK_START=mon"), "1")
+
+    def test_days_and_today(self):
+        calls = self.draw("draw_calendar", config="WEEK_START=mon")
+        t = self.texts(calls)
+        self.assertEqual(t[:7], list("MTWTFSS"))
+        self.assertEqual(t[7:], [str(d) for d in range(1, 31)])        # the 31st is today: an image
+        self.assertEqual(self.images(calls), ["today/landscape5-31.png"])
+
+    def test_every_month_fits_and_has_its_today_image(self):
+        for y, m in ((2026, 12), (2027, 1), (2027, 2), (2027, 5), (2027, 8)):    # 4, 5 and 6 rows
+            for ws in ("sun", "mon"):
+                for rot in (2, 3):
+                    with self.subTest(y=y, m=m, ws=ws, rot=rot):
+                        w, h = (1448, 1072) if rot == 2 else (1072, 1448)
+                        calls = self.draw("draw_calendar", rot, f"{y}-{m:02d}-15 10:00", f"WEEK_START={ws}; HOLIDAYS=india")
+                        for c in calls:
+                            if c.kind == "image": self.assertTrue(os.path.exists(c.file), c.file)
+                            if c.kind == "text": self.assertTrue(0 <= c.top < h and 0 <= c.left < w, c.args)
+
+    def test_all_today_images_exist(self):
+        for s in ("portrait", "landscape4", "landscape5", "landscape6"):
+            for d in range(1, 29 if s == "landscape4" else 32):
+                self.assertTrue(os.path.exists(f"{CLOCK}/fonts/today/{s}-{d}.png"), (s, d))
+
+    def test_full_screen_view(self):
+        t = self.texts(self.draw("draw_view calendar", now="2027-01-10 10:00", config="HOLIDAYS=india"))
+        self.assertIn("January 2027", t); self.assertIn("31", t); self.assertIn("Republic", " ".join(t))
+
+
+class Holidays(ClockTest):
+    CONFIG = "AQI_SCALE=off; HOLIDAYS=test"
+
+    def setUp(self):
+        super().setUp()
+        os.remove(self.p("tmp/tableclock/holidays")); os.mkdir(self.p("tmp/tableclock/holidays"))
+        self.put("tmp/tableclock/holidays/test.txt", "# comment\n2027-01-26 Republic Day\n2026-12-25 Christmas Day\n")
+
+    def nxt(self, now):
+        return self.sh('Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)"); next_holiday && echo "$HNAME|$HDAY|$HIN" || echo none', now)
+
+    def test_next(self):
+        self.assertEqual(self.nxt("2026-12-08 10:00"), "Christmas Day|Fri 25 Dec|17")
+        self.assertEqual(self.nxt("2026-12-25 10:00"), "Christmas Day|Fri 25 Dec|0")
+        self.assertEqual(self.nxt("2026-12-26 10:00"), "Republic Day|Tue 26 Jan|31")
+        self.assertEqual(self.nxt("2027-01-27 10:00"), "none")
+
+    def test_card(self):
+        for now, w in (("2027-01-26 09:00", "Today"), ("2027-01-25 09:00", "Tomorrow"), ("2027-01-20 09:00", "in 6 days"),
+                       ("2027-02-01 09:00", "List needs updating")):
+            self.assertIn(w, self.texts(self.draw("draw_cards", now=now)))
+
+    def test_dot_only_under_holidays(self):
+        dots = [c for c in self.draw("draw_calendar", now="2027-01-10 09:00") if c.kind == "box"]
+        self.assertEqual(len(dots), 1)
+
+    def test_view(self):
+        t = self.texts(self.draw("draw_view holidays", now="2027-01-25 09:00"))
+        self.assertIn("Republic Day", t); self.assertIn("Tuesday  ·  tomorrow", t); self.assertNotIn("Christmas Day", t)
+        self.assertIn("Holiday list needs updating", self.texts(self.draw("draw_view holidays", now="2027-02-01 09:00")))
+
+    def test_shipped_lists_are_valid(self):
+        for f in glob.glob(CLOCK + "/holidays/*.txt"):
+            with open(f) as h: days = [l.split(" ", 1) for l in h.read().splitlines() if l and not l.startswith("#")]
+            for d, name in days:
+                dt.date.fromisoformat(d); self.assertTrue(name.strip())
+
+
+class Weather(ClockTest):
+    def saved(self):
+        return dict(l.split("=", 1) for l in self.get("tmp/tableclock/weather").replace("'", "").splitlines())
+
+    def test_fetch_and_parse(self):
+        self.put("forecast.json", forecast(t=-0.6, lo=-3.5))
+        self.assertIn("weather -0.6C", self.sh("update_weather"))
+        w = self.saved()
+        self.assertEqual([w[k] for k in ("T", "C", "HU", "HI", "LO", "FL", "WS", "SR", "SS")], ["-1", "1", "77", "7", "-4", "1", "16", "0710", "1735"])
+        self.assertEqual(w["HH"].split(), ["%02d" % h for h in range(6, 18)])
+        self.assertEqual(w["HP"].split()[:3], ["0", "-", "40"])          # null -> "-"
+        self.assertEqual(w["DD"].split()[1], "2027-01-01")
+        self.assertEqual(self.get("tmp/tableclock/weather_ok").strip(), str(epoch(self.NOW)))
+
+    def test_failed_fetch_keeps_the_old_weather(self):
+        self.weather(age=5000); before = self.get("tmp/tableclock/weather")
+        for bad in (None, "", "<html>502</html>", '{"error":true,"reason":"x"}'):
+            if bad is not None: self.put("forecast.json", bad)
+            self.assertIn("rc=1", self.sh("update_weather; echo rc=$?"))
+        self.assertEqual(self.get("tmp/tableclock/weather"), before)
+        self.assertEqual(self.get("tmp/tableclock/weather_ok"), str(epoch(self.NOW) - 5000))
+
+    def test_unchanged_weather_does_not_trigger_a_redraw(self):
+        self.put("forecast.json", forecast())
+        self.assertIn("weather unchanged", self.sh('update_weather; update_weather'))
+
+    def test_response_cannot_inject_shell(self):
+        self.put("forecast.json", forecast().replace("2026-12-31T07:10", "'; touch $BOX/pwned; '"))
+        self.sh("update_weather; load_weather")
+        self.assertIsNone(self.get("pwned"))
+
+    def test_every_code_has_a_name_and_a_symbol(self):
+        out = self.sh("\n".join(f'echo "$(condition {c})|$(icon {c})"' for c in WMO)).splitlines()
+        self.assertEqual(len(out), len(WMO))
+        for c, l in zip(WMO, out):
+            name, ic = l.split("|")
+            self.assertNotEqual(name, "—", c)
+            with open(f"{CLOCK}/fonts/weather/{ic}.png", "rb") as f:
+                self.assertEqual(struct.unpack(">II", f.read(24)[16:]), (76, 76))
+        self.assertEqual(self.sh('icon 42; icon ""'), "")
+
+    def test_sun_by_day_moon_by_night(self):
+        for now, want in (("07:09", "night"), ("07:10", "day"), ("17:34", "day"), ("17:35", "night"), ("00:00", "night"), ("08:09", "day")):
+            self.assertEqual(self.sh("SR=0710 SS=1735; icon 0; icon 2", f"2026-12-31 {now}"), f"clear-{want}\npartly-{want}", now)
+        self.assertEqual(self.sh("icon 0"), "clear-day")                 # sun times unknown
+
+    def test_symbol_when_the_sun_sets_after_midnight(self):
+        self.assertEqual(self.sh("SR=0255 SS=0003; icon 0", "2027-06-21 13:00"), "clear-day")
+        self.assertEqual(self.sh("SR=0255 SS=0003; icon 0", "2027-06-21 01:30"), "clear-night")
+        self.assertEqual(self.sh("SR=0255 SS=0003; icon 0", "2027-06-21 00:02"), "clear-day")
+
+    def test_symbol_when_the_sun_stays_up_or_down(self):
+        for times in ("SR=0000 SS=0000", "SR= SS="):
+            self.assertEqual(self.sh(times + "; ID=0; icon 0; ID=1; icon 0"), "clear-night\nclear-day")
+        self.put("forecast.json", forecast(day=0)); self.sh("update_weather"); self.assertEqual(self.saved()["ID"], "0")
+
+    def test_card(self):
+        self.weather()
+        calls = self.draw("draw_cards", now="2026-12-31 10:00")
+        for s in ("8°", "Clear", "Humidity 77%", "6°", "20°", "now"): self.assertIn(s, self.texts(calls))
+        ic = [c for c in calls if c.kind == "image" and "/weather/" in c.file][0]
+        self.assertTrue(ic.file.endswith("clear-day.png"))
+        self.assertLessEqual(ic.x + 76, 1448); self.assertGreaterEqual(ic.y, 0)
+        cond = [c for c in calls if c.text == "Clear"][0]
+        self.assertLessEqual(ic.y + 72, cond.top + cond.px * 24 // 100)   # clear of the text below it
+
+    def test_now_ring_stays_on_the_bar(self):
+        for t, lo, hi in ((8, 6, 20), (3, 6, 20), (25, 6, 20), (5, 5, 5), (-10, -12, -3)):
+            self.weather(T=t, LO=lo, HI=hi)
+            ring = [c for c in self.draw("draw_cards") if c.kind == "image" and c.file.endswith("ring.png")][0]
+            self.assertTrue(1017 <= ring.x and ring.x + 44 <= 1322, (t, lo, hi, ring.x))
+
+    def test_below_zero_is_drawn(self):         # text starting with "-" would be an fbink option
+        self.weather(T=-10, LO=-12, HI=-3)
+        for what, rot in (("draw_all", 2), ("draw_all", 3), ("draw_view weather", 2)):
+            calls = self.draw(what, rot)
+            self.assertTrue(any(t.startswith("−10°") for t in self.texts(calls)), what)
+            self.assertFalse([t for t in self.texts(calls) if t.startswith("-")], what)
+
+    def test_no_weather_yet(self):
+        self.assertIn("Weather needs Wi-Fi", self.texts(self.draw("draw_cards")))
+        self.assertIn("Weather needs Wi-Fi", self.texts(self.draw("draw_weather", 3)))
+        self.assertIn("Weather needs Wi-Fi", self.texts(self.draw("draw_view weather")))
+
+    def test_age_label(self):
+        for age, want in ((0, ""), (3599, ""), (3600, "1 h ago"), (11000, "3 h ago"), (172799, "47 h ago"), (172800, "2 days ago"), (-500, "")):
+            self.weather(age=age); self.assertEqual(self.sh("stale"), want, age)
+        os.remove(self.p("tmp/tableclock/weather_ok")); self.assertEqual(self.sh("stale"), "")
+
+    def test_old_weather_is_labelled_everywhere(self):
+        self.weather(age=11000)
+        t = self.texts(self.draw()); self.assertIn("Updated 3 h ago", t); self.assertNotIn("Humidity 77%", t)
+        self.assertIn("H 20°  ·  L 6°  ·  Updated 3 h ago", self.texts(self.draw(rot=3)))
+        self.assertIn("Updated 3 h ago", self.texts(self.draw("draw_view weather")))
+        self.weather(); self.assertNotIn("Updated", " ".join(self.texts(self.draw())))
+
+    def test_view(self):
+        self.weather(); t = self.texts(self.draw("draw_view weather"))
+        for s in ("Feels like 5°", "High 20°  ·  Low 6°", "77%", "9 km/h", "7:10 AM", "5:35 PM", "Bars: chance of rain", "Tomorrow  5° / 2°", "Snow  ·  Rain 96%"): self.assertIn(s, t)
+        self.weather(HP="0 0 0 0 0 0 0 0 0 0 0 0")
+        self.assertIn("No rain expected in the next 12 hours", self.texts(self.draw("draw_view weather")))
+
+
+class AirQuality(ClockTest):
+    CONFIG = "AQI_SCALE=india; HOLIDAYS=off"
+
+    def test_indian_scale(self):        # (PM2.5, PM10) -> AQI at the CPCB breakpoints
+        for a, want in (((0, 0), 0), ((30, 0), 50), ((60, 0), 100), ((90, 0), 200), ((120, 0), 300), ((250, 0), 400), ((900, 0), 500), ((0, 350), 300), ((30, 100), 100)):
+            self.assertEqual(self.sh("india_aqi %d %d" % a), str(want), a)
+
+    def test_categories(self):
+        self.assertEqual(self.sh("for v in 50 51 200 201 400 401; do aqi_cat $v; done").splitlines(), ["Good", "Satisfactory", "Moderate", "Poor", "Very Poor", "Severe"])
+        self.assertEqual(self.sh("for v in 50 100 150 200 300 301; do us_cat $v; done").splitlines(), ["Good", "Moderate", "Unhealthy for some", "Unhealthy", "Very Unhealthy", "Hazardous"])
+
+    def test_fetch(self):
+        self.put("forecast.json", forecast()); self.put("air.json", air())
+        self.sh("update_weather"); w = self.get("tmp/tableclock/weather")
+        for s in ("AQI='80'", "AQICAT='Satisfactory'", "PM25='45'", "PM10='80'"): self.assertIn(s, w)    # PM10 80 -> 80 beats PM2.5 45 -> 75
+        self.sh("update_weather", config="AQI_SCALE=us")
+        self.assertIn("AQI='112'", self.get("tmp/tableclock/weather"))
+
+    def test_weather_is_kept_when_air_quality_is_down(self):
+        self.weather(T=30, age=20000); self.put("forecast.json", forecast(t=5.5))
+        self.sh("update_weather"); self.assertIn("T='6'", self.get("tmp/tableclock/weather"))
+        self.assertEqual(self.sh("stale"), "")
+
+    def test_weather_that_cannot_be_saved_is_not_fresh(self):
+        self.weather(age=20000); self.put("forecast.json", forecast()); os.mkdir(self.p("tmp/tableclock/weather.tmp"))
+        self.assertIn("rc=1", self.sh("update_weather; echo rc=$?")); self.assertEqual(self.sh("stale"), "5 h ago")
+
+    def test_off_makes_no_request(self):
+        self.put("forecast.json", forecast()); self.sh("update_weather", config="AQI_SCALE=off")
+        self.assertNotIn("air-quality", self.get("urls")); self.assertNotIn("AQI=", self.get("tmp/tableclock/weather"))
+
+    def test_card_and_view(self):
+        self.weather(AQI=80, AQICAT="Satisfactory", PM25=45, PM10=80, SI25=75, SI10=80, AH="05 06", AP="40 -")
+        self.assertIn("AQI 80", self.texts(self.draw("draw_cards")))
+        t = self.texts(self.draw("draw_view aqi"))
+        self.assertIn("index 80  ·  sets the AQI", t); self.assertIn("dashed line: safe limit 60", t)
+        self.weather(); self.assertIn("Air quality needs Wi-Fi", self.texts(self.draw("draw_view aqi")))
+
+
+class Countdown(ClockTest):
+    CONFIG = "AQI_SCALE=off; HOLIDAYS=off; MIDDLE_CARD=countdown; WEEK_START=mon"
+
+    def setto(self, d): self.put("mnt/us/extensions/clock/countdown", d + "\n")
+
+    def test_card(self):
+        for d, want in (("2027-03-21", ["80 days", "Sun 21 Mar 2027", "11 weeks, 3 days"]), ("2026-12-31", ["Today", "Thu 31 Dec 2026"]),
+                        ("2027-01-01", ["1 day", "Fri 1 Jan 2027"]), ("2027-01-08", ["8 days", "Fri 8 Jan 2027", "1 week, 1 day"]), ("2027-01-14", ["14 days", "Thu 14 Jan 2027", "2 weeks"])):
+            self.setto(d); self.assertEqual(self.texts(self.draw("draw_countdown")), want)
+
+    def test_unset_past_or_broken(self):
+        self.assertIn("Tap to pick a day", self.texts(self.draw("draw_countdown")))
+        for d in ("2026-12-30", "garbage", ""):
+            self.setto(d); self.assertIn("Tap to pick a day", self.texts(self.draw("draw_countdown")), d)
+
+    def test_holiday_name(self):
+        self.setto("2027-01-26")
+        self.assertIn("Republic Day", self.texts(self.draw("draw_countdown", config="HOLIDAYS=india")))
+
+    def hit(self, state, x, y):
+        self.put("tmp/tableclock.cdmonth", state); return self.sh(f"cd_geom; cd_hit {x} {y}")
+
+    def test_picker_months(self):
+        for a, want in ((("2026", 100, 190), "none"), (("2027", 100, 190), "prev"), (("2027", 1400, 190), "next"), (("2027", 700, 190), "none"),
+                        (("2027", 100, 300), "month 1"), (("2027", 1300, 1000), "month 12"), (("2026", 100, 300), "none"), (("2026", 1300, 1000), "month 12"), (("2027", 700, 50), "back")):
+            self.assertEqual(self.hit(*a), want, a)
+
+    def test_picker_days(self):         # March 2027 starts on a Monday: day 1 is the first cell
+        for a, want in ((("2027 3", 100, 340), "day 1"), (("2027 3", 1300, 340), "day 7"), (("2027 3", 700, 190), "months"), (("2027 3", 100, 190), "prev"), (("2026 12", 100, 340), "back"), (("2026 12", 300, 340), "none")):
+            self.assertEqual(self.hit(*a), want, a)
+
+    def test_picker_drawing(self):
+        self.setto("2027-03-21")
+        self.put("tmp/tableclock.cdmonth", "2027")
+        c = self.draw("draw_view countdown"); self.assertIn("March", self.texts(c))
+        self.assertEqual(len([x for x in c if x.kind == "box" and 6 in (x.width, x.height)]), 4)     # frame round March
+        self.put("tmp/tableclock.cdmonth", "2027 3")
+        t = self.texts(self.draw("draw_view countdown")); self.assertIn("March 2027", t); self.assertIn("31", t)
+
+
+class Touch(ClockTest):
+    CONFIG = "AQI_SCALE=off; HOLIDAYS=india; MIDDLE_CARD=countdown; WEEK_START=mon; LONGPRESS=0"
+
+    def tap(self, x, y, view="main", rot=2, held=100, config="", pre="POWERDEV=x; START=0"):
+        raw = (y, 1447 - x) if rot == 2 else (1071 - y, x)
+        self.put("tmp/tableclock.rot", str(rot)); self.put("tmp/tableclock.viewcur", view)
+        for f in ("view", "rotate", "stop"):
+            if os.path.exists(self.p("tmp/tableclock." + f)): os.remove(self.p("tmp/tableclock." + f))
+        self.out = self.sh(f"{pre}; on_tap {raw[0]} {raw[1]} {held}", config=config)
+        return (self.get("tmp/tableclock.view") or "").strip()
+
+    def test_sections_open_their_view(self):
+        for rot in (0, 2):
+            for x, y, v in ((400, 200, "time"), (400, 800, "calendar"), (1200, 150, "weather"), (1200, 500, "countdown"), (1200, 900, "holidays")):
+                self.assertEqual(self.tap(x, y, rot=rot), v)
+        self.assertEqual(self.tap(1200, 500, config="MIDDLE_CARD=aqi"), "aqi")
+        self.assertEqual(self.tap(1200, 900, config="HOLIDAYS=off"), "")
+
+    def test_any_tap_goes_back(self):
+        for v in ("time", "weather", "calendar", "holidays", "aqi"): self.assertEqual(self.tap(700, 700, v), "main")
+
+    def test_no_views_in_portrait_or_just_after_start(self):
+        self.assertEqual(self.tap(400, 200, rot=3), "")
+        self.assertEqual(self.tap(400, 200, pre="POWERDEV=x; START=$(date +%s)"), "")
+
+    def test_long_press(self):
+        self.tap(400, 200, held=950, config="LONGPRESS=900"); self.assertIsNotNone(self.get("tmp/tableclock.rotate"))
+        self.assertEqual(self.tap(400, 200, held=950), "time"); self.assertIsNone(self.get("tmp/tableclock.rotate"))    # 0 = off
+
+    def test_pick_a_day(self):
+        self.put("tmp/tableclock.cdmonth", "2026")
+        self.tap(1400, 190, "countdown"); self.assertEqual(self.get("tmp/tableclock.cdmonth"), "2027\n")
+        self.tap(1000, 300, "countdown"); self.assertEqual(self.get("tmp/tableclock.cdmonth"), "2027 3\n")
+        self.assertEqual(self.tap(1300, 700, "countdown"), "main")
+        self.assertEqual(self.get("mnt/us/extensions/clock/countdown"), "2027-03-21\n")
+
+    def test_picker_arrows_cross_the_year(self):
+        self.put("tmp/tableclock.cdmonth", "2026 12"); self.tap(1400, 190, "countdown")
+        self.assertEqual(self.get("tmp/tableclock.cdmonth"), "2027 1\n")
+        self.tap(100, 190, "countdown"); self.assertEqual(self.get("tmp/tableclock.cdmonth"), "2026 12\n")
+
+    def test_three_taps_exit_without_a_power_button(self):
+        self.tap(1, 1, pre='START=0; on_tap 1 1 50; FAKE_NOW=$((FAKE_NOW+1)); on_tap 1 1 50; FAKE_NOW=$((FAKE_NOW+1))')
+        self.assertIsNotNone(self.get("tmp/tableclock.stop"))
+        self.tap(1, 1, pre='START=0; on_tap 1 1 50; FAKE_NOW=$((FAKE_NOW+9))'); self.assertIsNone(self.get("tmp/tableclock.stop"))
+
+    def ev(self, *evs):     # input_event with 32-bit times: seconds, microseconds, type, code, value
+        with open(self.p("ev"), "wb") as f:
+            for ms, t, c, v in evs: f.write(struct.pack("<IIHHi", 1000 + ms // 1000, ms % 1000 * 1000, t, c, v))
+
+    def test_touch_events(self):
+        self.ev((0, 3, 57, 5), (0, 3, 53, 300), (0, 3, 54, 700), (0, 0, 0, 0), (240, 3, 57, -1))
+        out = self.sh('OD=1; on_tap() { echo "$1 $2 $3"; touch "$STOP"; }; touch_loop "$BOX/ev"')
+        self.assertEqual(out, "300 700 240")
+
+    def test_power_button(self):
+        self.ev((0, 1, 116, 1), (90, 1, 116, 0))
+        self.assertIn("power button: exit", self.sh('OD=1; START=0; power_loop "$BOX/ev"'))
+
+
+class WholeScreen(ClockTest):
+    CONFIG = "AQI_SCALE=off; HOLIDAYS=india; MIDDLE_CARD=countdown; WEEK_START=mon"
+
+    def test_everything_stays_on_the_screen(self):
+        self.weather(C=95, T=-10, HU=100, HI=38, LO=-12)
+        jobs = [("draw_all", r) for r in range(4)] + [("draw_view " + v, 2) for v in ("time", "weather", "calendar", "holidays", "countdown")]
+        for what, rot in jobs:
+            w, h = (1448, 1072) if rot in (0, 2) else (1072, 1448)
+            for c in self.draw(what, rot):
+                with self.subTest(what=what, rot=rot, call=c.args):
+                    if c.kind == "box": self.assertTrue(0 <= c.left and c.left + c.width <= w and 0 <= c.top and c.top + c.height <= h)
+                    if c.kind == "text": self.assertTrue(0 <= c.top < h and 0 <= c.left < w and c.px > 20)
+                    if c.kind == "image": self.assertTrue(os.path.exists(c.file) and c.x >= 0 and c.y >= 0)
+
+    def test_text_shrinks_to_fit(self):
+        self.assertEqual(self.sh("fitpx MED 56 1000 Clear"), "56")
+        p = int(self.sh('fitpx MED 56 150 Thunderstorm')); self.assertLess(p, 56)
+        self.assertLessEqual(int(self.sh(f"textw MED {p} Thunderstorm")), 150)
+
+    def test_long_text_wraps(self):
+        self.assertEqual(self.sh('wrap REG 40 200 "Guru Nanak Jayanti"').replace("\n", " "), "Guru Nanak Jayanti")
+        self.assertGreater(len(self.sh('wrap REG 40 200 "Guru Nanak Jayanti"').splitlines()), 1)
+
+    def test_scripts_parse(self):
+        for f in glob.glob(CLOCK + "/bin/*.sh") + glob.glob(CLOCK + "/*.sh") + [ROOT + "/tools/preview.sh"]:
+            self.assertEqual(subprocess.run([SHELL, "-n", f]).returncode, 0, f)
+
+
+if __name__ == "__main__":
+    unittest.main()
