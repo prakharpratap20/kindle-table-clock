@@ -181,8 +181,9 @@ Set `MATCHES=eng.1` (Premier League; other leagues are listed in `config.sh`) to
 league's next two matches in the Kindle's time zone, from ESPN's public feed. The
 calendar then shows only this week; tap it for the whole month. During a match the score is checked every minute and shown with a LIVE
 badge, the minute and each team's latest scorer (possession at 0-0); with more
-than two at once, the ones shown change every minute. The result stays until 2 h 15 min
-after the start.
+than two at once, the ones shown change every minute. The result stays for about
+4 hours (6 hours after the start), but gives way as soon as another match is on. It takes one of
+the two places; several results take turns every minute.
 
 Several leagues work too, most important first: with `MATCHES="uefa.champions eng.1"`,
 Champions League matches come first when both are on, or start, at the same time.

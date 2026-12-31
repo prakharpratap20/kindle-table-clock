@@ -177,12 +177,26 @@ class Matches(ClockTest):
         self.put("day-20261231.json", scoreboard((*self.PLAYING[:3], "post", True, 2, 1, "90'+4'", "STATUS_FULL_TIME")))
         self.assertEqual(go("2026-12-31 07:55")[0], "Leeds 2 - 1 Everton|Today|Full time||||eng.1|11|22|0")
         self.assertEqual(self.sh("live_days", "2026-12-31 07:56"), "")            # over: no more checks
-        self.assertEqual(self.sh("next_matches 1", "2026-12-31 08:16"), "A v B|Sat 2 Jan|12:30 PM")
+        self.assertEqual(self.sh("next_matches 1", "2026-12-31 11:59")[:19], "Leeds 2 - 1 Everton"); self.assertEqual(self.sh("next_matches 1", "2026-12-31 12:01"), "A v B|Sat 2 Jan|12:30 PM")
+
+    def test_results(self):
+        row = lambda t, h, st, k: f"{epoch('2026-12-31 ' + t)}|{h}|Z|true|{st}|1|0||20261231||||1:eng.1|11|22|{k}\n"
+        go = lambda *rows, now="2026-12-31 06:30", what="next_matches 2": (self.put(self.FILE, "".join(rows)), [x.split("|")[0] for x in self.sh(what, now).splitlines()])[1]
+        a, b, nxt = row("04:00", "A", "post", 71), row("04:00", "B", "post", 72), row("09:00", "N", "pre", 73) + row("10:00", "O", "pre", 74)
+        self.assertEqual(go(a, nxt), ["A 1 - 0 Z", "N v Z"])                                            # one result, then the next match
+        self.assertEqual(go(nxt), ["N v Z", "O v Z"])
+        self.assertEqual({go(a, b, nxt, now=f"2026-12-31 06:3{m}")[0] for m in (0, 1)}, {"A 1 - 0 Z", "B 1 - 0 Z"})    # several take turns
+        live = row("06:00", "L", "in", 75)
+        self.assertEqual(go(a, live, nxt), ["L 1 - 0 Z", "N v Z"])                                      # another match is on
+        self.assertEqual(go(a, row("06:30", "S", "pre", 76), nxt), ["S v Z", "N v Z"])                  # ... or just starting
+        self.assertEqual(go(a, live, nxt, what="next_matches 1 71"), ["A 1 - 0 Z"])                     # its own page stays
+        self.put("day.json", scoreboard(("2026-12-31T00:31Z", "Late", "X", "post", True, 1, 0, "90'", "STATUS_FULL_TIME"), ("2026-12-31T00:29Z", "Old", "X", "post", True, 1, 0, "90'", "STATUS_FULL_TIME")))
+        out = self.sh('parse_matches 20261230 1:eng.1 < "$BOX/day.json"', "2026-12-31 06:30"); self.assertIn("Late", out); self.assertNotIn("Old", out)
 
     def test_live_comes_first_and_failures_keep_the_score(self):
         self.put(self.FILE, f"{epoch('2026-12-31 05:00')}|A|B|true|post|3|0||20261231\n{epoch('2026-12-31 06:00')}|C|D|true|in|0|2|30'|20261231\n")
         self.put("tmp/tableclock/matches_ok", str(epoch(self.NOW))); old = self.get(self.FILE)
-        self.assertEqual(self.sh("next_matches 9").splitlines(), ["C 0 - 2 D|Live|30'|||", "A 3 - 0 B|Today|Full time"])
+        self.assertEqual(self.sh("next_matches 9").splitlines(), ["C 0 - 2 D|Live|30'|||"])     # a result gives way to a live match
         self.assertEqual(self.sh("update_live 1:eng.1/20261231 || echo failed"), "failed"); self.assertEqual(self.get(self.FILE), old)
 
     def live(self, hs, as_, clock="43'", name="STATUS_FIRST_HALF", goals=(), poss="57.6"):

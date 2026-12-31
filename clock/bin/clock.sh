@@ -47,6 +47,7 @@ MATCHFILE=$DIR/matches
 MATCHES_OK=$DIR/matches_ok                 # when they were last fetched
 MDRAWN=$DIR/matches_drawn
 TABLES=$DIR/table                          # + -LEAGUE: standings, "place|team id|name|played|goal difference|points|what the place means"
+RESULTS=21600                              # results stay until 6 h after kick-off: about 4 h after the end
 ICONS=/tmp/tableclock.icons                # the leagues whose logo is on the screen: "of the upper match|of the lower match"
 SHOWN=/tmp/tableclock.matches              # the ids of the matches on the screen, the same way
 MPAGE=$DIR/match                           # + -ID: what the page of a match shows (see parse_match)
@@ -225,7 +226,7 @@ match_days() { # scoreboard JSON on stdin -> the league's match days from today 
     awk -v now="$(date +%s)" "$UTC_EPOCH"' /^20/ { if (ep($0) + 93600 > now) print substr($0, 1, 4) substr($0, 6, 2) substr($0, 9, 2) }'
 }
 parse_matches() { # parse_matches DAY|MONTH LEAGUE, scoreboard JSON on stdin -> MATCHFILE lines; finished ones only for a while
-  awk -v ask="$1" -v lg="$2" -v now="$(date +%s)" "$UTC_EPOCH"'
+  awk -v ask="$1" -v lg="$2" -v keep="$RESULTS" -v now="$(date +%s)" "$UTC_EPOCH"'
     function feedday(s,  y, m, d) {   # the feed goes by New York days: before 05:00 UTC is the day before
       y = substr(s, 1, 4) + 0; m = substr(s, 6, 2) + 0; d = substr(s, 9, 2) + 0
       if (substr(s, 12, 2) + 0 < 5 && --d < 1) {
@@ -241,8 +242,8 @@ parse_matches() { # parse_matches DAY|MONTH LEAGUE, scoreboard JSON on stdin -> 
         d = val(e[i], "\"date\":\""); st = val(e[i], "\"state\":\"")
         gsub(/[|\\]/, "", h); gsub(/[|\\]/, "", a)
         if (h == "" || a == "" || d == "") continue
-        # over: keep the result until 2 h 15 min after the start; postponed ones are not "completed"
-        if (st == "post" && (ep(d) + 8100 < now || !index(e[i], "\"completed\":true"))) continue
+        # over: keep the result for a while (RESULTS); postponed ones are not "completed"
+        if (st == "post" && (ep(d) + keep < now || !index(e[i], "\"completed\":true"))) continue
         hid = val(after(side(e[i], "home"), "\"team\":{"), "\"id\":\""); aid = val(after(side(e[i], "away"), "\"team\":{"), "\"id\":\"")
         gsub(/[^0-9]/, "", hid); gsub(/[^0-9]/, "", aid)
         hs = as = c = ps = ""; split("", sc); day = (length(ask) == 6) ? feedday(d) : ask
@@ -430,24 +431,25 @@ local_time() { # local_time EPOCH -> "YYYY M D HHMM" in the clock's time zone
   echo "$1 $(num "$2") $(num "$3") $4"
 }
 # next_matches N -> up to N lines "Home v Away|Tomorrow|1:30 AM": first those being played
-# ("Home 1 - 0 Away|Live|67'|home's latest scorer|away's|", or "...|||home possession" at 0-0), then those just finished, then the next ones
+# ("Home 1 - 0 Away|Live|67'|home's latest scorer|away's|", or "...|||home possession" at 0-0), then a result, then the next ones
 # Live matches of the first league in MATCHES come before those of the next. When more of a
 # league are being played than fit, the ones shown move on every minute.
+# A result gives way as soon as a match is on, and takes one line only: several take turns every minute.
 # With a league known, its name is the 7th field, then come the ids of the two teams and the match.
 # next_matches N LEAGUE|MATCH-ID: only of that league, or only that match.
 next_matches() {
   now=$(date +%s); tj=$(jdn "$(date +%Y)" "$(num "$(date +%m)")" "$(num "$(date +%d)")")
   ok=$(cat "$MATCHES_OK" 2>/dev/null); [ $(( now - ${ok:-0} )) -gt 300 ] && old=1 || old=0    # is the score out of date?
-  awk -F'|' -v now="$now" -v n="$1" -v only="$2" '
+  awk -F'|' -v now="$now" -v n="$1" -v only="$2" -v keep="$RESULTS" '
     only != "" && substr($13, index($13, ":") + 1) != only && $16 != only { next }
-    $5 == "in" { r = substr($13, 1, 1) + 0; if ($1 + 10800 > now) a[r, ++i[r]] = $0; next }
-    $5 == "post" { if ($1 + 8100 > now) b[++j] = $0; next }
-    $1 + 6900 > now { c[++k] = $0 }
+    $5 == "in" { r = substr($13, 1, 1) + 0; if ($1 + 10800 > now) { a[r, ++i[r]] = $0; busy = 1 }; next }
+    $5 == "post" { if ($1 + keep > now) b[++j] = $0; next }
+    $1 + 6900 > now { c[++k] = $0; if ($1 <= now) busy = 1 }
     END { for (r = 0; r < 10 && n > 0; r++) if (i[r]) {
             m = (i[r] > n) ? n : i[r]; o = (i[r] > m) ? (int(now / 60) * m) % i[r] : 0
             for (x = 0; x < m; x++) print a[r, (x + o) % i[r] + 1]
             n -= m }
-          for (x = 1; x <= j && n > 0; x++) { print b[x]; n-- }
+          if (j && !busy && n > 0) { print b[int(now / 60) % j + 1]; n-- }
           for (x = 1; x <= k && n > 0; x++) { print c[x]; n-- } }' "$MATCHFILE" 2>/dev/null |
   while IFS='|' read -r e h a ok st hs as c day sh sa ps lg hi ai ev; do
     lg=${lg#*:}${hi:+|$hi|$ai${ev:+|$ev}}; tail=${lg:+||||$lg}
