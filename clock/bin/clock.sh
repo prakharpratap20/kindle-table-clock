@@ -83,6 +83,7 @@ layout() {
   # With matches on, only this week is shown (always at the 4-row size), then two matches below a line level with the cards'.
   if [ "$MATCHES" != off ]; then
     ROWS=4; CNPX=74; TODAY=90; CDOW=512; CROW=574; CRH=90; MLINE=$(( MG + 2 * KH )); MRH=158
+    LOGO=$DIR/fonts/logos/$MATCHES.png; LOGOW=150; LOGOH=240   # optional, left of the matches
   fi
 }
 
@@ -471,17 +472,19 @@ draw_week() { # the row of dates of this week; it can reach into the month befor
     col=$((col + 1)); d=$((d + 1))
   done
 }
-draw_matches() { # the next two matches, under the week
+draw_matches() { # the next two matches, under the week, beside the league's logo if there is one
   box "$MLINE" "$MG" $(( LW - 2 * MG )) 3 BLACK
   MSHOWN=$(next_matches 2)
   if [ -z "$MSHOWN" ]; then
     [ -f "$MATCHFILE" ] && t="No matches scheduled" || t="Matches need Wi-Fi"
     txt "$MED" 56 $(( MLINE + MRH - 28 )) "$TL" $(( W - TR )) c "$t"; return
   fi
-  y=$(( MLINE + 22 ))
+  y=$(( MLINE + 22 )); ml=$MG
+  [ -f "$LOGO" ] && { img "$LOGO" "$MG" $(( MLINE + 3 + (H - MG - MLINE - 3 - LOGOH) / 2 )); ml=$(( MG + LOGOW + 24 )); }
+  mr=$(( W - LW + MG )); mw=$(( W - ml - mr ))       # the matches are centred in what is left
   echo "$MSHOWN" | while IFS='|' read -r who day at; do
-    txt "$SEMI" "$(fitpx MED 66 $(( LW - 2 * MG )) "$who")" "$y" "$TL" $(( W - TR )) c "$who"
-    txt "$REG" 50 $(( y + 72 )) "$TL" $(( W - TR )) c "$day  ·  $at"
+    txt "$SEMI" "$(fitpx MED 66 "$mw" "$who")" "$y" "$ml" "$mr" c "$who"
+    txt "$REG" 50 $(( y + 72 )) "$ml" "$mr" c "$day  ·  $at"
     y=$(( y + MRH ))
   done
 }

@@ -6,7 +6,8 @@ the current version every minute. The version is sha256(bundle + SYNC_KEY), so t
 Kindle can check a downloaded bundle came from whoever holds the key.
 
 The bundle is the repo's clock/ folder plus your own config.sh, which lives outside
-git in device/config.sh (it must set SYNC_HOST and SYNC_KEY). Publishing packs it into
+git in device/config.sh (it must set SYNC_HOST and SYNC_KEY), and any league logos in
+device/logos/. Publishing packs it into
 device/bundle.tar.gz, and only that file is served, so edits in progress never reach
 the Kindle. The Kindle's log is saved to device/clock.log.
 
@@ -36,6 +37,10 @@ def files():
     once = os.path.join(DEVICE, "once.sh")  # optional one-off script, run once by the Kindle
     if os.path.exists(once):
         out.append(("once.sh", once))
+    logos = os.path.join(DEVICE, "logos")   # optional, from tools/make_league_logo.py
+    if os.path.isdir(logos):
+        out += [(f"fonts/logos/{n}", os.path.join(logos, n)) for n in sorted(os.listdir(logos))
+                if n.endswith(".png") and not n.startswith("._")]
     for d, dirs, names in os.walk(CLOCK):
         dirs[:] = sorted(x for x in dirs if x != "__pycache__")
         for n in sorted(names):

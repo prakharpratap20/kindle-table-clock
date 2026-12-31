@@ -182,6 +182,11 @@ league's next two matches in the Kindle's time zone, from ESPN's public feed. Th
 calendar then shows only this week; tap it for the whole month, or tap the matches for
 the next eight. A match being played stays on the screen for about two hours after its start.
 
+To show the league's logo beside the matches, run
+`tools/make_league_logo.py logo.png eng.1` on a PNG with a transparent background and
+publish (see below). Logos are trademarks, so none are included; yours stays in
+`device/logos/`, outside git.
+
 ## Updating over Wi-Fi (optional)
 
 After the first install you can send changes from a computer instead of copying them

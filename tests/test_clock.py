@@ -152,6 +152,19 @@ class Matches(ClockTest):
         t = self.texts(self.draw("draw_view matches")); self.assertIn("Arsenal v Ipswich", t)
         self.assertEqual(t.count("Sat 2 Jan"), 1)
 
+    def test_logo(self):
+        self.fixtures(("2027-01-01 20:00", "Nottm Forest", "Crystal Palace"), ("2027-01-02 12:30", "Leeds", "Everton"))
+        logos = lambda c: [x for x in c if x.kind == "image" and "/logos/" in x.file]
+        self.assertEqual(logos(self.draw()), [])
+        fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos")
+        for n in os.listdir(src):
+            if n != "logos": os.symlink(os.path.join(src, n), os.path.join(fonts, n))
+        self.put("tmp/tableclock/fonts/logos/eng.1.png", "")
+        c = self.draw(); l, = logos(c); m, = [x for x in c if x.text == "Nottm Forest v Crystal Palace"]
+        self.assertEqual((l.x, l.y), (56, 737)); self.assertGreaterEqual(m.left, l.x + 150)
+        self.assertLess(m.px, 66)                                 # shrunk to fit beside the logo
+        self.assertEqual(logos(self.draw(config="MATCHES=esp.1")), [])   # another league
+
     def test_nothing_to_show(self):
         self.assertIn("Matches need Wi-Fi", self.texts(self.draw())); self.put(self.FILE, "")
         self.assertIn("No matches scheduled", self.texts(self.draw())); self.assertIn("No matches scheduled", self.texts(self.draw("draw_view matches")))

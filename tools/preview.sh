@@ -9,6 +9,7 @@ HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$HERE")
 OUT=${1:-preview.png}
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 cp -r "$ROOT/clock/bin" "$ROOT/clock/fonts" "$ROOT/clock/holidays" "$ROOT/clock/config.sh" "$WORK/"
+[ -d "$ROOT/device/logos" ] && cp -r "$ROOT/device/logos" "$WORK/fonts/"
 FBLOG="$WORK/calls.log" PREVIEW=1 PREVIEW_WEATHER=1 DIR="$WORK" \
   FBINK="$HERE/fbink_stub.py" sh "$WORK/bin/clock.sh"
 python3 "$HERE/emulate.py" "$WORK/calls.log" 1448 1072 "$OUT"
