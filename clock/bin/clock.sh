@@ -303,6 +303,7 @@ local_time() { # local_time EPOCH -> "YYYY M D HHMM" in the clock's time zone
 }
 # next_matches N -> up to N lines "Home v Away|Tomorrow|1:30 AM": first those being played
 # ("Home 1 - 0 Away|Live|67'|home's latest scorer|away's|", or "...|||home possession" at 0-0), then those just finished, then the next ones
+# When more are being played than fit, the ones shown move on every minute.
 next_matches() {
   now=$(date +%s); tj=$(jdn "$(date +%Y)" "$(num "$(date +%m)")" "$(num "$(date +%d)")")
   ok=$(cat "$MATCHES_OK" 2>/dev/null); [ $(( now - ${ok:-0} )) -gt 300 ] && old=1 || old=0    # is the score out of date?
@@ -310,7 +311,8 @@ next_matches() {
     $5 == "in" { if ($1 + 10800 > now) a[++i] = $0; next }
     $5 == "post" { if ($1 + 8100 > now) b[++j] = $0; next }
     $1 + 6900 > now { c[++k] = $0 }
-    END { for (x = 1; x <= i && n > 0; x++) { print a[x]; n-- }
+    END { o = (i > n) ? (int(now / 60) * n) % i : 0
+          for (x = 0; x < i && n > 0; x++) { print a[(x + o) % i + 1]; n-- }
           for (x = 1; x <= j && n > 0; x++) { print b[x]; n-- }
           for (x = 1; x <= k && n > 0; x++) { print c[x]; n-- } }' "$MATCHFILE" 2>/dev/null |
   while IFS='|' read -r e h a ok st hs as c day sh sa ps; do

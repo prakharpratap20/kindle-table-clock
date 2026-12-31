@@ -211,6 +211,20 @@ class Matches(ClockTest):
         self.assertIn("HT", self.texts(c))
         _, c = self.live(0, 0, "1'", poss="0.0"); self.assertFalse([t for t in self.texts(c) if "%" in t])   # not known yet
 
+    def test_live_matches_take_turns(self):
+        t = epoch("2026-12-31 06:00")
+        def shown(live, minutes=10):    # the home teams on the screen, minute by minute
+            self.put(self.FILE, "".join(f"{t}|{h}|X|true|in|1|0|30'|20261231|||\n" for h in live) + f"{t + 9000}|Next|X|true|pre||||20261231|||\n")
+            s = f'echo $(({t} + 3600)) > "$MATCHES_OK"; for m in {" ".join(map(str, range(minutes)))}; do for s in 0 59; do FAKE_NOW=$(({t} + 1800 + m * 60 + s)); echo $(next_matches 2 | cut -d" " -f1); done; done'
+            out = self.sh(s).splitlines()
+            self.assertEqual(out[::2], out[1::2])               # no change within a minute
+            return out[::2]
+        self.assertEqual(set(shown("A")), {"A Next"}); self.assertEqual(set(shown("AB")), {"A B"})
+        for live in ("ABC", "ABCD", "ABCDE"):
+            o = shown(live); self.assertNotIn("Next", " ".join(o))
+            for a, b in zip(o, o[1:]): self.assertNotEqual(a, b)
+            for k in range(len(o) - 2): self.assertEqual(set(" ".join(o[k:k + 3]).split()), set(live))   # all seen within 3 minutes
+
     def test_postponed_is_dropped(self):
         self.put("day.json", scoreboard((*self.PLAYING[:3], "post", True, 0, 0, "0'", "STATUS_POSTPONED")))
         self.assertEqual(self.sh('parse_matches 20261231 < "$BOX/day.json"'), "")
