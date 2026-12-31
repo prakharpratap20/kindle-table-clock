@@ -127,6 +127,7 @@ class ClockTest(unittest.TestCase):
                  HH="06 07 08 09 10 11 12 13 14 15 16 17", HT="5 -1 6 6 6 6 6 6 6 6 6 6", HP="0 - 40 40 40 40 40 40 40 40 40 40",
                  DD="2026-12-31 2027-01-01 2027-01-02 2027-01-03", DHI="20 5 4 5", DLO="6 2 1 0", DC="0 71 3 51", DP="0 96 2 10")
         v.update(kw)
+        for k, n in (("T", "TD"), ("FL", "FLD"), ("HI", "HID"), ("LO", "LOD")): v.setdefault(n, f"{v[k]}.2")
         self.put("tmp/tableclock/weather", "".join(f"{k}='{x}'\n" for k, x in v.items()))
         self.put("tmp/tableclock/weather_ok", str(epoch(self.NOW) - age))
 

@@ -162,12 +162,24 @@ class Weather(ClockTest):
     def test_card(self):
         self.weather()
         calls = self.draw("draw_cards", now="2026-12-31 10:00")
-        for s in ("8°", "Clear", "Humidity 77%", "6°", "20°", "now"): self.assertIn(s, self.texts(calls))
+        for s in ("8°", ".2", "Clear", "Humidity 77%", "6°", "20°", "now"): self.assertIn(s, self.texts(calls))
         ic = [c for c in calls if c.kind == "image" and "/weather/" in c.file][0]
         self.assertTrue(ic.file.endswith("clear-day.png"))
         self.assertLessEqual(ic.x + 76, 1448); self.assertGreaterEqual(ic.y, 0)
         cond = [c for c in calls if c.text == "Clear"][0]
         self.assertLessEqual(ic.y + 72, cond.top + cond.px * 24 // 100)   # clear of the text below it
+
+    def test_temperature_is_not_rounded(self):
+        for t, whole, dec in ((8.2, "8°", ".2"), (8.96, "9°", ".0"), (24.6, "24°", ".6"), (7, "7°", ".0"), (-0.4, "−0°", ".4"), (-10.4, "−10°", ".4"), (-0.01, "0°", ".0")):
+            self.put("forecast.json", forecast(t=t)); self.sh("update_weather")
+            for what in ("draw_cards", "draw_view weather"):
+                self.assertEqual(self.texts([c for c in self.draw(what) if c.kind == "text" and c.px in (160, 64, 220, 88) and c.text not in ("Weather",)])[:2], [whole, dec], (t, what))
+
+    def test_decimal_fits_beside_the_condition(self):
+        for t, td in ((8, "8.2"), (24, "24.6"), (-10, "-10.4")):
+            self.weather(T=t, TD=td); calls = self.draw("draw_cards")
+            d = [c for c in calls if c.kind == "text" and c.text.startswith(".")][0]; cond = [c for c in calls if c.text == "Clear"][0]
+            self.assertLess(d.left + int(self.sh(f"textw MED {d.px} {d.text}")), cond.left)
 
     def test_now_ring_stays_on_the_bar(self):
         for t, lo, hi in ((8, 6, 20), (3, 6, 20), (25, 6, 20), (5, 5, 5), (-10, -12, -3)):
@@ -199,7 +211,7 @@ class Weather(ClockTest):
 
     def test_view(self):
         self.weather(); t = self.texts(self.draw("draw_view weather"))
-        for s in ("Feels like 5°", "High 20°  ·  Low 6°", "77%", "9 km/h", "7:10 AM", "5:35 PM", "Bars: chance of rain", "Tomorrow  5° / 2°", "Snow  ·  Rain 96%"): self.assertIn(s, t)
+        for s in ("8°", ".2", "Feels like 5.2°", "High 20.2°  ·  Low 6.2°", "77%", "9 km/h", "7:10 AM", "5:35 PM", "Bars: chance of rain", "Tomorrow  5° / 2°", "Snow  ·  Rain 96%"): self.assertIn(s, t)
         self.weather(HP="0 0 0 0 0 0 0 0 0 0 0 0")
         self.assertIn("No rain expected in the next 12 hours", self.texts(self.draw("draw_view weather")))
 

@@ -94,6 +94,7 @@ fetch() { # fetch URL [timeout]
   else wget -q -T "${2:-25}" -O - "$1"; fi
 }
 round() { awk -v v="$1" 'BEGIN{ if (v == "") exit; printf "%d", (v < 0) ? v - 0.5 : v + 0.5 }'; }
+dec() { awk -v v="$1" 'BEGIN{ if (v == "") exit; s = sprintf("%.1f", v); print (s == "-0.0") ? "0.0" : s }'; }   # one decimal
 # arr JSON-SECTION KEY -> comma list of the array values (quotes removed)
 arr() { echo "$1" | sed -n "s/.*\"$2\":\[\([^]]*\)\].*/\1/p" | tr -d '"'; }
 nth() { echo "$1" | cut -d, -f"$2"; }
@@ -138,13 +139,15 @@ update_weather() {
   dmax=$(arr "$dy" temperature_2m_max); dmin=$(arr "$dy" temperature_2m_min)
   hr=${j#*\"hourly\":\{}; hr=${hr%%\}*}
   {
-    kv T "$(round "$t")"
+    kv T "$(round "$t")"; kv TD "$(dec "$t")"          # whole degrees for the bar, one decimal to show
+    kv HID "$(dec "$(nth "$dmax" 1)")"; kv LOD "$(dec "$(nth "$dmin" 1)")"
     kv C "$(echo "$cur" | sed -n 's/.*"weather_code":\([0-9]*\).*/\1/p')"
     kv HU "$(round "$(echo "$cur" | sed -n 's/.*"relative_humidity_2m":\([0-9.]*\).*/\1/p')")"
     kv HI "$(round "$(nth "$dmax" 1)")"; kv LO "$(round "$(nth "$dmin" 1)")"
     kv ID "$(echo "$cur" | sed -n 's/.*"is_day":\([01]\).*/\1/p')"
     # for the full-screen weather view: feels like, wind, sun, next 12 hours, next 3 days
     kv FL "$(round "$(echo "$cur" | sed -n 's/.*"apparent_temperature":\([-0-9.]*\).*/\1/p')")"
+    kv FLD "$(dec "$(echo "$cur" | sed -n 's/.*"apparent_temperature":\([-0-9.]*\).*/\1/p')")"
     kv WS "$(round "$(echo "$cur" | sed -n 's/.*"wind_speed_10m":\([0-9.]*\).*/\1/p')")"
     kv SR "$(nth "$(arr "$dy" sunrise)" 1 | cut -c12-16 | tr -d :)"
     kv SS "$(nth "$(arr "$dy" sunset)" 1 | cut -c12-16 | tr -d :)"
@@ -276,7 +279,7 @@ icon() { # the symbol in fonts/weather/ for a weather code; sun or moon by today
   esac
 }
 load_weather() {
-  T=""; AQI=""; PM25=""; ID=""
+  T=""; TD=""; AQI=""; PM25=""; ID=""
   [ -f "$WEATHER" ] && . "$WEATHER"
 }
 
@@ -369,6 +372,11 @@ card_lines() { # card_lines Y0 BIGFONT BIGPX BIGTEXT LINE1 LINE2: three left-ali
   [ -n "$5" ] && txt "$MED" "$(fitpx MED $_a "$KW" "$5")" $(( _y - _a * 24 / 100 )) "$KX" 0 l "$5"
   [ -n "$6" ] && txt "$REG" "$(fitpx REG $_b "$KW" "$6")" $(( _y + _a * 72 / 100 + 16 - _b * 25 / 100 )) "$KX" 0 l "$6"
 }
+big_temp() { # big_temp PX TOP LEFT: "8.2°" with a small decimal under the degree sign, so it is no wider than "8°"; sets tw
+  tt=${TD%.*}; tw=$(textw MED "$1" "${tt}°"); _d=$(( $1 * 2 / 5 ))
+  txt "$MED" "$1" "$2" "$3" 0 l "${tt}°"
+  txt "$MED" "$_d" $(( $2 + ($1 - _d) * 794 / 1000 )) $(( $3 + $(textw MED "$1" "$tt") )) 0 l ".${TD#*.}"   # same baseline
+}
 draw_cards() {
   load_weather
   box "$MG" "$LW" 3 $(( H - 2 * MG )) BLACK                 # column divider
@@ -376,8 +384,7 @@ draw_cards() {
   [ -f "$HOLFILE" ] && box $(( MG + 2 * KH )) "$KX" "$KW" 3 BLACK
   # weather: temperature, condition and humidity, then a low-high bar with "now"
   if [ -n "$T" ]; then
-    tt="${T}°"; tw=$(textw MED 160 "$tt")
-    txt "$MED" 160 71 "$KX" 0 l "$tt"
+    big_temp 160 71 "$KX"
     cx=$(( KX + tw + 30 )); cond=$(condition "$C")
     txt "$MED" "$(fitpx MED 56 $(( KX + KW - cx )) "$cond")" 111 "$cx" 0 l "$cond"
     hum="Humidity ${HU}%"; [ -n "$STALE" ] && hum="Updated $STALE"; txt "$REG" "$(fitpx REG 44 $(( KX + KW - cx )) "$hum")" 170 "$cx" 0 l "$hum"
@@ -493,11 +500,10 @@ view_weather() {
   load_weather
   [ -n "$T" ] || { nodata "Weather needs Wi-Fi"; return; }
   # now: temperature, condition, feels like, today's range; on the right four figures
-  tt="${T}°"; txt "$MED" 220 126 "$VW_M" 0 l "$tt"
-  cx=$(( VW_M + $(textw MED 220 "$tt") + 40 )); cr=$(( 830 - cx ))
+  big_temp 220 126 "$VW_M"; cx=$(( VW_M + tw + 40 )); cr=$(( 830 - cx ))
   cond=$(condition "$C"); txt "$SEMI" "$(fitpx MED 76 "$cr" "$cond")" 166 "$cx" 0 l "$cond"
-  txt "$REG" "$(fitpx REG 54 "$cr" "Feels like ${FL}°")" 262 "$cx" 0 l "Feels like ${FL}°"
-  txt "$REG" "$(fitpx REG 54 "$cr" "High ${HI}°  ·  Low ${LO}°")" 336 "$cx" 0 l "High ${HI}°  ·  Low ${LO}°"
+  txt "$REG" "$(fitpx REG 54 "$cr" "Feels like ${FLD}°")" 262 "$cx" 0 l "Feels like ${FLD}°"
+  txt "$REG" "$(fitpx REG 54 "$cr" "High ${HID}°  ·  Low ${LOD}°")" 336 "$cx" 0 l "High ${HID}°  ·  Low ${LOD}°"
   i=0
   for s in "Humidity|${HU}%" "Wind|${WS} km/h" "Sunrise|$(hm "$SR")" "Sunset|$(hm "$SS")"; do
     x=$(( 860 + (i % 2) * 280 )); y=$(( 150 + (i / 2) * 150 ))
