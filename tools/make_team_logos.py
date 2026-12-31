@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Download the crests of a league's teams for the football matches (needs Pillow).
 
-Usage: tools/make_team_logos.py eng.1 uefa.champions      -> device/logos/teams/ID.png
+Usage: tools/make_team_logos.py eng.1 uefa.champions      -> device/logos/teams/[72/|40/]ID.png
 
 They come from the same public feed as the matches. Run it again when a new season
 brings other teams. Crests are trademarks, so they go in device/, which is not in git.
@@ -10,7 +10,7 @@ import io, json, os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageOps
 
-SIZE = 52                       # CREST in clock.sh
+SIZES = {52: "", 72: "72", 40: "40"}     # px: folder. Beside a match (CREST in clock.sh), and on the league page
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "device", "logos", "teams")
 if len(sys.argv) < 2:
     sys.exit(__doc__)
@@ -40,16 +40,19 @@ def save(item):
     try:
         a = Image.open(io.BytesIO(get(url))).convert("RGBA")
         a = a.crop(a.getchannel("A").getbbox())
-        a.thumbnail((SIZE, SIZE), Image.LANCZOS)
-        g = Image.new("RGBA", (SIZE, SIZE), "white")
-        g.alpha_composite(a, ((SIZE - a.width) // 2, (SIZE - a.height) // 2))
-        ImageOps.autocontrast(g.convert("L"), cutoff=1).save(os.path.join(OUT, tid + ".png"))   # stronger greys for e-ink
+        for size, folder in SIZES.items():
+            c = a.copy()
+            c.thumbnail((size, size), Image.LANCZOS)
+            g = Image.new("RGBA", (size, size), "white")
+            g.alpha_composite(c, ((size - c.width) // 2, (size - c.height) // 2))
+            ImageOps.autocontrast(g.convert("L"), cutoff=1).save(os.path.join(OUT, folder, tid + ".png"))   # stronger greys for e-ink
         return 1
     except (OSError, ValueError, TypeError) as e:
         print("no crest for", name, e)
         return 0
 
 
-os.makedirs(OUT, exist_ok=True)
+for folder in SIZES.values():
+    os.makedirs(os.path.join(OUT, folder), exist_ok=True)
 with ThreadPoolExecutor(6) as p:
     print(sum(p.map(save, teams.items())), "of", len(teams), "crests in", OUT)

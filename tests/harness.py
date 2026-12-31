@@ -17,8 +17,8 @@ STUBS = {
     "fbink": 'printf "%s\\037" "$@" >> "$BOX/calls"; echo >> "$BOX/calls"',
     # canned answers: $BOX/forecast.json and $BOX/air.json; no file = no network
     "curl": 'for u; do :; done; echo "$u" >> "$BOX/urls"\n'
-            'l=${u%/scoreboard*}; l=${l##*/}; [ "$l" = eng.1 ] && l= || l=$l-\n'
-            'case "$u" in *scoreboard?dates=*) cat "$BOX/${l}day-${u##*=}.json";; *scoreboard) cat "$BOX/${l}league.json";;\n'
+            'l=${u%/s[ct][oa][rn]*}; l=${l##*/}; [ "$l" = eng.1 ] && l= || l=$l-\n'
+            'case "$u" in *scoreboard?dates=*) cat "$BOX/${l}day-${u##*=}.json";; *scoreboard) cat "$BOX/${l}league.json";; */standings) cat "$BOX/${l}standings.json";;\n'
             '*air-quality*) cat "$BOX/air.json";; *) cat "$BOX/forecast.json";; esac 2>/dev/null',
     "lipc-get-prop": 'case $2 in wirelessEnable) cat "$BOX/wifi";; cmState) cat "$BOX/state";; esac',
     "lipc-set-prop": 'echo "set $2=$3" >> "$BOX/lipc"; [ "$2" = wirelessEnable ] && echo "$3" > "$BOX/wifi"; exit 0',
@@ -69,6 +69,16 @@ def scoreboard(*matches, days=()):     # (utc start, home, away[, state[, time c
                             "scoringPlay": True, "ownGoal": len(g) > 3, "athletesInvolved": [{"shortName": g[1], "team": {"id": "9"}}]} for g in goals]}]})
     return json.dumps({"leagues": [{"id": "700", "uid": "s:600~l:700", "calendar": [f"{d}T08:00Z" for d in days]}], "events": ev},
                       separators=(",", ":"), ensure_ascii=False)
+
+
+def standings(n, name="Team", zones=((4, "Up"), (99, ""))):      # n teams, last place first
+    e = []
+    for r in range(n, 0, -1):
+        z = next(z for k, z in zones if r <= k)
+        st = lambda k, v: {"name": k, "displayName": "x", "displayValue": str(v)}
+        e.append({"team": {"id": str(100 + r), "uid": "s:600~t:1", "displayName": "x", "shortDisplayName": f"{name} {r}"}, **({"note": {"color": "#1", "description": z}} if z else {}),
+                  "stats": [st("gamesPlayed", 18), st("losses", 1), st("pointDifferential", f"{10 - r:+d}" if r != 10 else "0"), st("points", 60 - r), st("rank", r)]})
+    return json.dumps({"children": [{"standings": {"entries": e}}]}, separators=(",", ":"), ensure_ascii=False)
 
 
 def epoch(s):       # "2026-12-31 06:30", read as UTC (the tests run with TZ=UTC0)

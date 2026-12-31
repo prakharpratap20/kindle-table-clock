@@ -1,6 +1,6 @@
 """Time, calendar, holidays, weather, air quality, countdown, views and touch."""
 import json, calendar, datetime as dt, glob, os, struct, subprocess, unittest
-from harness import CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast, scoreboard
+from harness import CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast, scoreboard, standings
 
 DATES = [dt.date(2024, 2, 29), dt.date(2026, 12, 31), dt.date(2027, 1, 1), dt.date(2027, 3, 21), dt.date(2028, 2, 29), dt.date(2100, 3, 1)]
 WMO = [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]
@@ -273,6 +273,45 @@ class Matches(ClockTest):
                 self.assertEqual([os.path.basename(x.file) for x in (a, b)], ["11.png", "22.png"])
                 self.assertGreaterEqual(a.x, lo); self.assertLess(a.x + 52, m.left)
                 self.assertGreater(b.x, m.left + int(self.sh(f'textw {font} {m.px} "{m.text}"'))); self.assertLessEqual(b.x + 52, hi)
+
+    def test_table_fetch(self):
+        self.put("standings.json", standings(20)); self.sh("update_tables")
+        t = self.get("tmp/tableclock/table-eng.1").splitlines(); self.assertEqual(len(t), 20)
+        self.assertEqual((t[0], t[9], t[19]), ("1|101|Team 1|18|+9|59|Up", "10|110|Team 10|18|0|50|", "20|120|Team 20|18|-10|40|"))
+        os.remove(self.p("standings.json")); self.sh("update_tables"); self.assertEqual(self.get("tmp/tableclock/table-eng.1").splitlines(), t)   # a failure keeps it
+        self.put("standings.json", standings(4).replace("]}}]}", "]}},{\"x\":[") + standings(4)[len('{"children":[{"standings":{"entries":['):].replace("]}}]}", "]}]}"))
+        self.sh("update_tables"); self.assertEqual(self.get("tmp/tableclock/table-eng.1").splitlines(), t)     # groups are not one table
+
+    def test_league_page(self):
+        t = epoch("2027-01-02 12:00")
+        for n, lg, lines in ((20, "eng.1", 10), (36, "uefa.champions", 36)):
+            self.put(self.FILE, "".join(f"{t + i}|Home{i}|Away|true|pre||||20270102||||1:{lg}|11|22\n" for i in range(7)) + f"{t}|Other|X|true|pre||||20270102||||2:x.1|11|22\n")
+            self.put(("" if lg == "eng.1" else lg + "-") + "standings.json", standings(n, "Wolverhampton Wanderers"))
+            self.sh("update_tables", config=f"MATCHES={lg}")
+            c = self.draw(f"draw_view league:{lg}", config=f"MATCHES={lg}"); x = self.texts(c)
+            self.assertEqual(sum("Wolverhampton" in k for k in x), lines); self.assertEqual(sum("Home" in k for k in x), 5); self.assertFalse([k for k in x if "Other" in k])
+            self.assertIn("Champions League" if n == 36 else "Premier League", x)
+            for k in c:                                                   # everything is on the screen
+                if k.kind == "text": self.assertGreaterEqual(k.left, 0); self.assertLessEqual(k.top + k.px, 1072)
+                if k.kind == "box" and k.color == "BLACK": self.assertLessEqual(k.top + k.height, 1072); self.assertLessEqual(k.left + k.width, 1393)
+            names = [k for k in c if k.text and "Wolverhampton" in k.text]
+            if n == 36: self.assertEqual(len({k.left for k in names}), 3)
+            self.assertLessEqual(names[0].left + int(self.sh(f'textw MED {names[0].px} "{names[0].text}"')), names[0].left + 480)
+
+    def test_league_page_without_data(self):
+        self.assertIn("The table needs Wi-Fi", self.texts(self.draw("draw_view league:eng.1")))
+
+    def test_tap_on_a_logo(self):
+        fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos")
+        for n in os.listdir(src): os.symlink(os.path.join(src, n), os.path.join(fonts, n))
+        for n in ("eng.1", "uefa.champions"):
+            for v in ("", "-small"): self.put(f"tmp/tableclock/fonts/logos/{n}{v}.png", "")
+        t = epoch("2026-12-31 20:00"); row = lambda h, l: f"{t}|{h}|X|true|pre||||20261231||||{l}\n"
+        tap = "draw_all; section_at 130 760; section_at 130 950; section_at 500 760; section_at 130 600"
+        self.put(self.FILE, row("A", "1:uefa.champions") + row("B", "2:eng.1"))
+        self.assertEqual(self.sh("layout; " + tap, config=self.TWO), "league:uefa.champions\nleague:eng.1\nmatches\ncalendar")
+        self.put(self.FILE, row("A", "2:eng.1") + row("B", "2:eng.1"))
+        self.assertEqual(self.sh("layout; " + tap, config=self.TWO), "league:eng.1\nleague:eng.1\nmatches\ncalendar")
 
     def test_logos_of_two_leagues(self):
         fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos")
