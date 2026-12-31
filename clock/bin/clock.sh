@@ -41,13 +41,15 @@ CDMONTH=/tmp/tableclock.cdmonth          # what the countdown picker shows: "YYY
 WEATHER=$DIR/weather
 DRAWN=$DIR/drawn
 # Matches: "epoch|home|away|time confirmed (true|false)|state (pre|in|post)|home score|away score|minute or HT|feed day|
-# home's latest scorer|away's|home possession %|league|home team id|away team id"
+# home's latest scorer|away's|home possession %|league|home team id|away team id|match id"
 # (league = its place in MATCHES and its name, 1:eng.1)
 MATCHFILE=$DIR/matches
 MATCHES_OK=$DIR/matches_ok                 # when they were last fetched
 MDRAWN=$DIR/matches_drawn
 TABLES=$DIR/table                          # + -LEAGUE: standings, "place|team id|name|played|goal difference|points|what the place means"
 ICONS=/tmp/tableclock.icons                # the leagues whose logo is on the screen: "of the upper match|of the lower match"
+SHOWN=/tmp/tableclock.matches              # the ids of the matches on the screen, the same way
+MPAGE=$DIR/match                           # + -ID: what the page of a match shows (see parse_match)
 WEATHER_OK=$DIR/weather_ok               # time (epoch) of the last weather fetch that worked
 HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
 WIFIOFF=$SRC/wifi_off                    # exists while wifi_reconnect has Wi-Fi turned off
@@ -258,7 +260,7 @@ parse_matches() { # parse_matches DAY|MONTH LEAGUE, scoreboard JSON on stdin -> 
             if (w != "") sc[val(after(g[q], "\"team\":{"), "\"id\":\"") == hid] = w (index(g[q], "\"ownGoal\":true") ? " og " : " ") t "\047"
           }
         }
-        printf "%d|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n", ep(d), h, a, (index(e[i], "\"timeValid\":false") ? "false" : "true"), st, hs, as, c, day, sc[1], sc[0], ps, lg, hid, aid } }'
+        printf "%d|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n", ep(d), h, a, (index(e[i], "\"timeValid\":false") ? "false" : "true"), st, hs, as, c, day, sc[1], sc[0], ps, lg, hid, aid, substr(e[i], 1, index(e[i], "~") - 1) } }'
 }
 save_matches() { # MATCHFILE.tmp -> MATCHFILE, if it differs
   sort -t'|' -k1,1n -k13,13 "$MATCHFILE.tmp" > "$MATCHFILE.new" && rm -f "$MATCHFILE.tmp"
@@ -306,6 +308,72 @@ update_live() { # update_live N:LEAGUE/DAY...: fetch only those days again, for 
     save_matches
   done
   date +%s > "$MATCHES_OK"
+}
+# The page of one match. parse_match HOME-ID, summary JSON on stdin -> lines:
+#   H|state|home score|away score|minute or HT     V|stadium
+#   S|label|home|away        statistics (before the match: goals this season)
+#   F|home form|away form    last five results, the latest last: WDLWW
+#   M|epoch|home id|score|score|away id            earlier meetings, the latest first
+#   G|h or a|Player 12', 38'                       scorers and red cards of a team
+parse_match() {
+  awk -v hid="$1" "$UTC_EPOCH"'
+    function after(s, k,  i) { i = index(s, k); if (!i) return ""; return substr(s, i + length(k)) }
+    function upto(s, k,  i) { i = index(s, k); return i ? substr(s, 1, i - 1) : s }
+    function val(s, k) { s = after(s, k); return substr(s, 1, index(s, "\"") - 1) }
+    function side(s, w) { return after(s, "\"homeAway\":\"" w "\"") }
+    function clean(s) { gsub(/[|\\]/, "", s); return s }
+    function numb(s) { gsub(/[^0-9.]/, "", s); return s }
+    function st(t, n) { return numb(val(after(B[t], "\"name\":\"" n "\""), "\"displayValue\":\"")) }
+    function row(l, h, a, p) { if (h != "" && a != "") printf "S|%s|%s|%s\n", l, (p ? int(h + 0.5) "%" : h), (p ? 100 - int(h + 0.5) "%" : a) }
+    function stat(l, n) { row(l, st("h", n), st("a", n)) }
+    function pct(l, x, y,  h, a) { h = st("h", y) + 0; a = st("a", y) + 0
+      if (h && a) printf "S|%s|%d%%|%d%%\n", l, st("h", x) * 100 / h + 0.5, st("a", x) * 100 / a + 0.5 }
+    { all = all $0 }
+    END {
+      h = after(all, "\"header\":{\"id\":"); if (h == "" || !index(all, "\"boxscore\":{")) exit
+      state = val(h, "\"state\":\""); c = val(h, "\"displayClock\":\""); gsub(/[^0-9+\047]/, "", c)
+      if (index(upto(h, "\"news\":"), "\"STATUS_HALFTIME\"")) c = "HT"
+      printf "H|%s|%s|%s|%s\n", state, numb(val(side(h, "home"), "\"score\":\"")), numb(val(side(h, "away"), "\"score\":\"")), c
+      v = val(upto(after(all, "\"venue\":{"), "}"), "\"fullName\":\""); if (v != "") print "V|" clean(v)
+      n = split(upto(after(all, "\"boxscore\":{"), "\"format\":"), e, /[{]"team":[{]"id":"/)
+      for (i = 2; i <= n; i++) B[(substr(e[i], 1, index(e[i], "\"") - 1) == hid) ? "h" : "a"] = e[i]
+      if (state == "pre") { stat("Goals scored", "totalGoals"); stat("Goals conceded", "goalsConceded") }
+      else {
+        if (st("h", "possessionPct") + st("a", "possessionPct") > 0) row("Possession", st("h", "possessionPct"), st("a", "possessionPct"), 1)
+        stat("Shots", "totalShots"); stat("On target", "shotsOnTarget"); stat("Blocked", "blockedShots"); stat("Corners", "wonCorners")
+        stat("Offsides", "offsides"); stat("Crosses", "totalCrosses"); stat("Saves", "saves")
+        stat("Passes", "totalPasses"); pct("Pass accuracy", "accuratePasses", "totalPasses")
+        stat("Tackles", "totalTackles"); stat("Interceptions", "interceptions"); stat("Clearances", "totalClearance")
+        stat("Fouls", "foulsCommitted"); stat("Yellow cards", "yellowCards"); stat("Red cards", "redCards")
+      }
+      n = split(upto(after(all, "\"lastFiveGames\":["), "\"leaders\":"), e, /"displayOrder":/); split("", f)
+      for (i = 2; i <= n; i++) { w = (val(e[i], "\"team\":{\"id\":\"") == hid) ? "h" : "a"
+        m = split(e[i], g, /"gameResult":"/); for (k = 2; k <= m; k++) f[w] = f[w] substr(g[k], 1, 1) }
+      if (f["h"] f["a"] != "") printf "F|%s|%s\n", f["h"], f["a"]
+      n = split(after(all, "\"seasonseries\":["), e, /"uid":"s:[0-9]+~l:[0-9]+~e:[0-9]+~c:/)
+      for (i = 2; i <= n && i <= 6; i++) if (index(e[i], "\"completed\":true") && (d = val(e[i], "\"date\":\"")) != "") {
+        x = side(e[i], "home"); y = side(e[i], "away")
+        printf "M|%d|%s|%s|%s|%s\n", ep(d), numb(val(after(x, "\"team\":{"), "\"id\":\"")), numb(val(x, "\"score\":\"")), numb(val(y, "\"score\":\"")), numb(val(after(y, "\"team\":{"), "\"id\":\"")) }
+      n = split(upto(after(all, "\"keyEvents\":["), "\"commentary\":"), e, /[{]"id":"[0-9]+","type":[{]/); q = 0
+      for (i = 2; i <= n; i++) { t = val(e[i], "\"type\":\""); red = (t ~ /red-card/)
+        if ((!red && !index(e[i], "\"scoringPlay\":true")) || index(e[i], "\"shootout\":true")) continue
+        w = (val(e[i], "\"team\":{\"id\":\"") == hid) ? "h" : "a"
+        p = clean(val(after(e[i], "\"participants\":["), "\"displayName\":\"")); if (p == "") continue
+        c = val(after(e[i], "\"clock\":{"), "\"displayValue\":\""); gsub(/[^0-9+]/, "", c); c = c "\047"
+        if (t ~ /penalty/) c = c " pen"; if (t ~ /own/) c = c " og"
+        k = w "|" p (red ? " (red card)" : ""); if (!(k in L)) { O[++q] = k; L[k] = c } else L[k] = L[k] ", " c }
+      for (i = 1; i <= q; i++) printf "G|%s %s\n", O[i], L[O[i]]
+    }'
+}
+update_match() { # update_match MATCH-ID: fetch its page; the first line is the time
+  l=$(awk -F'|' -v e="$1" '$16 == e { print substr($13, index($13, ":") + 1), $14; exit }' "$MATCHFILE" 2>/dev/null)
+  [ -n "$l" ] || return 1
+  fetch "http://site.api.espn.com/apis/site/v2/sports/soccer/${l% *}/summary?event=$1" 2>/dev/null | parse_match "${l#* }" > "$MPAGE-$1.new"
+  if [ -s "$MPAGE-$1.new" ]; then { date +%s; cat "$MPAGE-$1.new"; } > "$MPAGE-$1.tmp" && mv "$MPAGE-$1.tmp" "$MPAGE-$1"; fi
+  rm -f "$MPAGE-$1.new"
+}
+match_on() { # match_on MATCH-ID: has it started, and isn't it over?
+  [ -n "$(awk -F'|' -v e="$1" -v now="$(date +%s)" '$16 == e && $5 != "post" && $1 <= now && now < $1 + 10800' "$MATCHFILE" 2>/dev/null)" ]
 }
 parse_table() { # standings JSON on stdin -> lines for the TABLES file
   awk '
@@ -365,13 +433,13 @@ local_time() { # local_time EPOCH -> "YYYY M D HHMM" in the clock's time zone
 # ("Home 1 - 0 Away|Live|67'|home's latest scorer|away's|", or "...|||home possession" at 0-0), then those just finished, then the next ones
 # Live matches of the first league in MATCHES come before those of the next. When more of a
 # league are being played than fit, the ones shown move on every minute.
-# With a league known, its name is the 7th field, then come the ids of the two teams.
-# next_matches N LEAGUE: only of that league.
+# With a league known, its name is the 7th field, then come the ids of the two teams and the match.
+# next_matches N LEAGUE|MATCH-ID: only of that league, or only that match.
 next_matches() {
   now=$(date +%s); tj=$(jdn "$(date +%Y)" "$(num "$(date +%m)")" "$(num "$(date +%d)")")
   ok=$(cat "$MATCHES_OK" 2>/dev/null); [ $(( now - ${ok:-0} )) -gt 300 ] && old=1 || old=0    # is the score out of date?
   awk -F'|' -v now="$now" -v n="$1" -v only="$2" '
-    only != "" && substr($13, index($13, ":") + 1) != only { next }
+    only != "" && substr($13, index($13, ":") + 1) != only && $16 != only { next }
     $5 == "in" { r = substr($13, 1, 1) + 0; if ($1 + 10800 > now) a[r, ++i[r]] = $0; next }
     $5 == "post" { if ($1 + 8100 > now) b[++j] = $0; next }
     $1 + 6900 > now { c[++k] = $0 }
@@ -381,8 +449,8 @@ next_matches() {
             n -= m }
           for (x = 1; x <= j && n > 0; x++) { print b[x]; n-- }
           for (x = 1; x <= k && n > 0; x++) { print c[x]; n-- } }' "$MATCHFILE" 2>/dev/null |
-  while IFS='|' read -r e h a ok st hs as c day sh sa ps lg hi ai; do
-    lg=${lg#*:}${hi:+|$hi|$ai}; tail=${lg:+||||$lg}
+  while IFS='|' read -r e h a ok st hs as c day sh sa ps lg hi ai ev; do
+    lg=${lg#*:}${hi:+|$hi|$ai${ev:+|$ev}}; tail=${lg:+||||$lg}
     if [ "$st" = in ]; then
       [ "$c" = HT ] && c="Half time"
       if [ $old = 1 ]; then echo "$h $hs - $as $a|Now|score at $(echo "$c" | tr H h)$tail"; elif [ "$hs$as" = 00 ]; then echo "$h 0 - 0 $a|Live|$c|||$(round "$ps")${lg:+|$lg}"
@@ -639,6 +707,7 @@ plain() { # without accents, for textw, which only knows ASCII
 draw_matches() { # the next two matches, under the week, beside the league's logo if there is one
   box "$MLINE" "$MG" $(( LW - 2 * MG )) 3 BLACK
   touch "$MDRAWN"; MSHOWN=$(next_matches 2); rm -f "$ICONS"
+  echo "$MSHOWN" | cut -d'|' -f10 | tr '\n' '|' > "$SHOWN"
   if [ -z "$MSHOWN" ]; then
     [ -f "$MATCHFILE" ] && t="No matches scheduled" || t="Matches need Wi-Fi"
     txt "$MED" 56 $(( MLINE + MRH - 28 )) "$TL" $(( W - TR )) c "$t"; return
@@ -653,7 +722,7 @@ draw_matches() { # the next two matches, under the week, beside the league's log
        [ -f "$l" ] && { img "$l" "$MG" $(( MLINE + 3 + (H - MG - MLINE - 3 - LOGOH) / 2 )); ml=$(( MG + LOGOW + 24 )); echo "$lg|$lg" > "$ICONS"; };;
   esac
   mr=$(( W - LW + MG )); mw=$(( W - ml - mr ))       # the matches are centred in what is left
-  echo "$MSHOWN" | while IFS='|' read -r who day at sh sa ps l hi ai; do
+  echo "$MSHOWN" | while IFS='|' read -r who day at sh sa ps l hi ai _; do
     [ $mixed = 1 ] && [ -f "$LOGOS/$l-small.png" ] && img "$LOGOS/$l-small.png" $(( MG + (LOGOW - 110) / 2 )) $(( y + 9 ))
     if has_crests; then            # crest, names, crest: centred together
       n=$(plain "$who"); p=$(fitpx SEMI 66 $(( mw - 2 * CREST - 28 )) "$n"); w=$(textw SEMI "$p" "$n")
@@ -1008,7 +1077,7 @@ matches_changed() { # is what draw_matches last showed out of date? (a new score
 view_matches() { # the next 8 matches: day, time, teams
   view_title "Matches"
   next_matches 8 > /tmp/tableclock.next; y=150; last=""
-  while IFS='|' read -r who day at _ _ _ l hi ai; do
+  while IFS='|' read -r who day at _ _ _ l hi ai _; do
     [ "$at" = "time to be confirmed" ] && at="time TBC"
     [ "$day" = "$last" ] || txt "$SEMI" 58 "$y" "$VW_M" 0 l "$day"
     last=$day
@@ -1051,7 +1120,7 @@ view_league() { # view_league LEAGUE
 }
 league_list() { # the matches one below the other, left
   txt "$SEMI" 48 152 "$VW_M" 0 l "Next matches"; y=214; r=$(( W - VW_M - 580 ))
-  while IFS='|' read -r who day at _ _ _ l hi ai; do
+  while IFS='|' read -r who day at _ _ _ l hi ai _; do
     [ $y -gt 214 ] && box "$y" "$VW_M" 580 1 BLACK
     w=580
     if has_crests; then w=444; img "$LOGOS/teams/$hi.png" "$VW_M" $(( y + 22 )); img "$LOGOS/teams/$ai.png" $(( VW_M + 580 - CREST )) $(( y + 22 )); fi
@@ -1063,7 +1132,7 @@ league_list() { # the matches one below the other, left
 }
 league_strip() { # the matches side by side, as crests
   cw=$(( (W - 2 * VW_M) / 5 )); x=$VW_M
-  while IFS='|' read -r who day at _ _ _ l hi ai; do
+  while IFS='|' read -r who day at _ _ _ l hi ai _; do
     [ $x -gt "$VW_M" ] && box 150 "$x" 1 166 BLACK
     r=$(( W - x - cw )); m=$(( x + cw / 2 )); [ "$at" = "time to be confirmed" ] && at="time TBC"
     v=v; case "$who" in *" v "*) ;; *) v=$(echo "$who" | sed 's/.* \([0-9]* - [0-9]*\) .*/\1/');; esac
@@ -1112,6 +1181,102 @@ draw_table() {
       I) [ -f "$cr/$a.png" ] && img "$cr/$a.png" "$b" "$c";;
       B) box "$a" "$b" "$c" "$d" BLACK;;
     esac
+  done
+}
+
+# One match. Before it: how the teams are doing and their last meetings. From the start on:
+# the scorers and all the statistics, fetched again every minute while it is being played.
+view_match() { # view_match MATCH-ID
+  pg=$MPAGE-$1; MPT=""; [ -f "$pg" ] && read -r MPT < "$pg"
+  t=$(next_matches 1 "$1")   # not inside the next line: some shells would run it with that IFS
+  IFS='|' read -r who day at _ _ _ l hi ai _ <<EOF
+$t
+EOF
+  [ -n "$who" ] || { nodata "This match is over"; return; }
+  IFS='|' read -r _ hn an _ <<EOF
+$(awk -F'|' -v e="$1" '$16 == e' "$MATCHFILE")
+EOF
+  # The page can be newer than the list of matches.
+  IFS='|' read -r _ st hs as c <<EOF
+$(grep '^H|' "$pg" 2>/dev/null)
+EOF
+  if [ "$st" = in ] && [ "$day" != Now ]; then who="$hn $hs - $as $an"; day=Live; [ "$c" = HT ] && at="Half time" || at=$c
+  elif [ "$st" = post ]; then who="$hn $hs - $as $an"; day=""; at="Full time"; fi
+  g=0; for x in "$hi:$VW_M" "$ai:$(( W - VW_M - 120 ))"; do
+    [ -f "$LOGOS/teams/120/${x%:*}.png" ] && { img "$LOGOS/teams/120/${x%:*}.png" "${x#*:}" 34; g=144; }
+  done
+  r=$(( VW_M + g )); n=$(plain "$who"); p=$(fitpx SEMI 92 $(( W - 2 * r )) "$n")
+  txt "$SEMI" "$p" $(( 26 + (92 - p) / 2 )) "$r" "$r" c "$who"
+  if [ "$day" = Live ]; then
+    x=$(( (W - LIVEW - 16 - $(textw REG 54 "$at")) / 2 ))
+    img "$DIR/fonts/live.png" "$x" 129; txt "$REG" 54 122 $(( x + LIVEW + 16 )) 0 l "$at"
+  else
+    t="${day:+$day  ·  }$at"; v=$(sed -n 's/^V|//p' "$pg" 2>/dev/null); [ -n "$v" ] && t="$t  ·  $v"
+    txt "$REG" "$(fitpx REG 50 $(( W - 2 * r )) "$(plain "$t")")" 124 "$r" "$r" c "$t"
+  fi
+  box 196 "$VW_M" $(( W - 2 * VW_M )) 3 BLACK
+  if [ ! -f "$pg" ]; then nodata "Loading..."
+  elif [ "$st" = pre ]; then match_preview "$l"
+  else match_stats; fi
+  txt "$REG" 34 1026 0 0 c "Tap anywhere to go back"
+}
+match_preview() { # match_preview LEAGUE
+  box 226 723 3 770 BLACK
+  # left: this season
+  txt "$SEMI" 50 226 "$VW_M" 780 c "$(league_name "$1")"; y=312
+  { awk -F'|' -v h="$hi" -v a="$ai" 'function nth(n) { return n ((n % 100 > 10 && n % 100 < 14) ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th") }
+      $2 == h { p = $1; q = $6; g = $5 } $2 == a { P = $1; Q = $6; G = $5 }
+      { sub(/−/, "-", g); sub(/−/, "-", G) }
+      END { if (p && P) { print "S|Place|" nth(p) "|" nth(P); print "S|Points|" q "|" Q; print "S|Goal difference|" g "|" G } }' "$TABLES-$1" 2>/dev/null
+    grep '^S|' "$pg"; } > /tmp/tableclock.next
+  while IFS='|' read -r _ lb a b; do
+    txt "$SEMI" 54 "$y" "$VW_M" 0 l "$a"; txt "$REG" 46 $(( y + 4 )) "$VW_M" 780 c "$lb"; rtxt "$SEMI" SEMI 54 "$y" 668 "$b"
+    y=$(( y + 112 ))
+  done < /tmp/tableclock.next
+  rm -f /tmp/tableclock.next
+  IFS='|' read -r _ a b <<EOF
+$(grep '^F|' "$pg")
+EOF
+  [ -n "$a$b" ] && { txt "$REG" 46 $(( y + 4 )) "$VW_M" 780 c "Last five"
+    txt "$SEMI" 50 $(( y + 2 )) "$VW_M" 0 l "$a"; rtxt "$SEMI" SEMI 50 $(( y + 2 )) 668 "$b"; }
+  # right: the last meetings
+  txt "$SEMI" 50 226 780 "$VW_M" c "Last meetings"; y=308
+  grep '^M|' "$pg" | while IFS='|' read -r _ e a hs as _; do
+    [ $y -gt 308 ] && box "$y" 780 612 1 BLACK
+    [ "$a" = "$hi" ] && t="$hn $hs - $as $an" || t="$an $hs - $as $hn"
+    txt "$MED" "$(fitpx MED 54 612 "$(plain "$t")")" $(( y + 14 )) 780 "$VW_M" c "$t"
+    set -- $(local_time "$e"); txt "$REG" 42 $(( y + 72 )) 780 "$VW_M" c "$3 $(echo "$MONS" | cut -d' ' -f"$2") $1"
+    y=$(( y + 138 ))
+  done
+  grep -q '^M|' "$pg" || txt "$MED" 50 540 780 "$VW_M" c "No earlier meetings"
+}
+match_stats() {
+  # scorers: under their team, up to 5 lines each
+  n=0; for x in h a; do k=$(grep -c "^G|$x|" "$pg"); [ "$k" -gt $n ] && n=$k; done; [ $n -gt 5 ] && n=5
+  y0=222
+  if [ $n -gt 0 ]; then
+    p=$(( 150 / n )); [ $p -gt 46 ] && p=46
+    for x in h a; do
+      y=212; grep "^G|$x|" "$pg" | head -n 5 | while IFS='|' read -r _ _ t; do
+        q=$(fitpx REG $p 640 "$(plain "$t")")
+        if [ $x = h ]; then txt "$REG" "$q" "$y" "$VW_M" 0 l "$t"; else txt "$REG" "$q" "$y" $(( W - VW_M - 6 - $(textw REG "$q" "$(plain "$t")") )) 0 l "$t"; fi
+        y=$(( y + p ))
+      done
+    done
+    y0=$(( 212 + n * p + 14 )); box "$y0" "$VW_M" $(( W - 2 * VW_M )) 1 BLACK; y0=$(( y0 + 16 ))
+  fi
+  # statistics in two columns: home, label, away over a bar with the share of the home team
+  n=$(grep -c '^S|' "$pg"); [ "$n" -gt 0 ] || { nodata "No statistics yet"; return; }
+  per=$(( (n + 1) / 2 )); rh=$(( (1018 - y0) / per )); [ $rh -gt 96 ] && rh=96; i=0
+  box "$y0" 723 2 $(( per * rh - 16 )) BLACK
+  grep '^S|' "$pg" | awk -F'|' '{ a = $3 + 0; b = $4 + 0; print $2 "|" $3 "|" $4 "|" ((a + b > 0) ? int(612 * a / (a + b)) : -1) }' |
+  while IFS='|' read -r lb a b f; do
+    x=$VW_M; [ $i -ge $per ] && x=780; y=$(( y0 + (i % per) * rh )); r=$(( W - x - 612 ))
+    txt "$SEMI" 48 "$y" "$x" 0 l "$a"; txt "$REG" 42 $(( y + 3 )) "$x" "$r" c "$lb"; rtxt "$SEMI" SEMI 48 "$y" $(( x + 612 )) "$b"
+    box $(( y + 52 )) "$x" 612 10 BLACK
+    if [ "$f" -lt 0 ]; then box $(( y + 54 )) $(( x + 2 )) 608 6 WHITE
+    elif [ "$f" -lt 610 ]; then [ "$f" -lt 2 ] && f=2; box $(( y + 54 )) $(( x + f )) $(( 610 - f )) 6 WHITE; fi
+    i=$((i + 1))
   done
 }
 
@@ -1217,15 +1382,17 @@ draw_view() { # draw_view NAME: one of the full-screen views
     time) view_time;; weather) view_weather;; aqi) view_aqi;;
     holidays) view_holidays;; calendar) view_calendar;; matches) view_matches;; countdown) view_countdown;;
     league:*) view_league "${1#*:}";;
+    match:*) view_match "${1#*:}";;
   esac
 }
 section_at() { # section_at X Y -> which part of the screen is there
   if [ "$1" -lt "$LW" ]; then
     if [ "$2" -lt $(( CDOW - 20 )) ]; then echo time
     elif [ "$MATCHES" != off ] && [ "$2" -ge "$MLINE" ]; then
-      # a league's logo opens its table, the rest the list of matches
-      l=""; [ "$1" -lt $(( MG + LOGOW + 12 )) ] && l=$(cut -d'|' -f$(( $2 < MLINE + 11 + MRH ? 1 : 2 )) "$ICONS" 2>/dev/null)
-      [ -n "$l" ] && echo "league:$l" || echo matches
+      # a league's logo opens its table, a match its own page
+      row=$(( $2 < MLINE + 11 + MRH ? 1 : 2 )); l=""; m=$(cut -d'|' -f$row "$SHOWN" 2>/dev/null)
+      [ "$1" -lt $(( MG + LOGOW + 12 )) ] && l=$(cut -d'|' -f$row "$ICONS" 2>/dev/null)
+      if [ -n "$l" ]; then echo "league:$l"; elif [ -n "$m" ]; then echo "match:$m"; else echo matches; fi
     else echo calendar; fi
   elif [ "$2" -lt $(( MG + KH )) ]; then echo weather
   elif [ "$2" -lt $(( MG + 2 * KH )) ]; then
@@ -1330,7 +1497,7 @@ touch_loop() {
 if [ -n "$PREVIEW" ]; then
   [ -n "$PREVIEW_WEATHER" ] && update_weather >&2
   [ -n "$PREVIEW_WEATHER" ] && [ "$MATCHES" != off ] && update_matches >&2
-  case "$PREVIEW_VIEW" in league:*) update_tables;; esac
+  case "$PREVIEW_VIEW" in league:*) update_tables;; match:*) update_tables; update_match "${PREVIEW_VIEW#*:}";; esac
   [ -n "$PREVIEW_SET" ] && echo "$PREVIEW_SET" >> "$WEATHER"   # e.g. "C=61 T=-10"
   [ -n "$PREVIEW_AGE" ] && echo $(( $(date +%s) - PREVIEW_AGE )) > "$WEATHER_OK"   # pretend the weather is this old
   if [ -n "$PREVIEW_VIEW" ]; then draw_view "$PREVIEW_VIEW"; else draw_all; fi; refresh; exit 0
@@ -1420,8 +1587,20 @@ while [ ! -f "$STOP" ]; do
     else VIEW=$v; VIEWAT=$(date +%s); draw_view "$VIEW"; fi
     echo "$VIEW" > "$VIEWCUR"
     if [ "$was" = "$VIEW" ]; then refresh; else refresh flash; fi   # paging in the picker: no flash
+    case "$VIEW" in match:*) MID=${VIEW#*:}; MNEXT=0; for x in "$MPAGE"-*; do [ "$x" = "$MPAGE-$MID" ] || rm -f "$x"; done;; esac
     log "view: $VIEW ($(( $(date +%s) - t0 )) s)"
   fi
+  # The page of a match: fetch it in the background, and draw it when it arrives. While the
+  # match is on, that is every minute, and the page stays until tapped.
+  case "$VIEW" in match:*)
+    now=$(date +%s)
+    if [ "$now" -ge "$MNEXT" ]; then
+      if match_on "$MID"; then VIEWAT=$now; MNEXT=$((now + 60)); else MNEXT=$((now + 3600)); fi
+      update_match "$MID" &
+    fi
+    x=""; [ -f "$MPAGE-$MID" ] && read -r x < "$MPAGE-$MID"
+    [ "$x" = "$MPT" ] || { draw_view "$VIEW"; refresh; };;
+  esac
   # Views go back by themselves after VIEW_TIMEOUT; the big clock stays until tapped.
   if [ "$VIEW" != main ] && [ "$VIEW" != time ] && [ $(( $(date +%s) - VIEWAT )) -ge "$VIEW_TIMEOUT" ]; then
     echo main > "$VIEWFLAG"; sleep 1; continue

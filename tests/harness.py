@@ -18,7 +18,7 @@ STUBS = {
     # canned answers: $BOX/forecast.json and $BOX/air.json; no file = no network
     "curl": 'for u; do :; done; echo "$u" >> "$BOX/urls"\n'
             'l=${u%/s[ct][oa][rn]*}; l=${l##*/}; [ "$l" = eng.1 ] && l= || l=$l-\n'
-            'case "$u" in *scoreboard?dates=*) cat "$BOX/${l}day-${u##*=}.json";; *scoreboard) cat "$BOX/${l}league.json";; */standings) cat "$BOX/${l}standings.json";;\n'
+            'case "$u" in *scoreboard?dates=*) cat "$BOX/${l}day-${u##*=}.json";; *scoreboard) cat "$BOX/${l}league.json";; */standings) cat "$BOX/${l}standings.json";; */summary*) cat "$BOX/summary-${u##*=}.json";;\n'
             '*air-quality*) cat "$BOX/air.json";; *) cat "$BOX/forecast.json";; esac 2>/dev/null',
     "lipc-get-prop": 'case $2 in wirelessEnable) cat "$BOX/wifi";; cmState) cat "$BOX/state";; esac',
     "lipc-set-prop": 'echo "set $2=$3" >> "$BOX/lipc"; [ "$2" = wirelessEnable ] && echo "$3" > "$BOX/wifi"; exit 0',
@@ -79,6 +79,22 @@ def standings(n, name="Team", zones=((4, "Up"), (99, ""))):      # n teams, last
         e.append({"team": {"id": str(100 + r), "uid": "s:600~t:1", "displayName": "x", "shortDisplayName": f"{name} {r}"}, **({"note": {"color": "#1", "description": z}} if z else {}),
                   "stats": [st("gamesPlayed", 18), st("losses", 1), st("pointDifferential", f"{10 - r:+d}" if r != 10 else "0"), st("points", 60 - r), st("rank", r)]})
     return json.dumps({"children": [{"standings": {"entries": e}}]}, separators=(",", ":"), ensure_ascii=False)
+
+
+def summary(state="in", hs=1, as_=0, clock="28'", stats=None, events=(), meetings=1):    # home is team 11, away 22
+    stats = stats if stats is not None else {"possessionPct": (57.6, 42.4), "totalShots": (7, 3), "accuratePasses": (90, 40), "totalPasses": (100, 80), "redCards": (0, 0)}
+    team = lambda i, x: {"team": {"id": str(i), "displayName": "x"}, "statistics": [{"name": k, "displayValue": str(v[x]), "label": "x"} for k, v in stats.items()]}
+    ev = lambda k, i, t, name, mn: {"id": str(k), "type": {"id": "70", "text": "x", "type": t}, "clock": {"value": 1.0, "displayValue": mn}, "scoringPlay": "card" not in t and t != "kickoff",
+                                    "team": {"id": str(i), "displayName": "x"}, "participants": [{"athlete": {"id": "1", "displayName": name}}, {"athlete": {"id": "2", "displayName": "Helper"}}], "shootout": False}
+    last = lambda i, r: {"displayOrder": 1, "team": {"id": str(i)}, "events": [{"id": "1", "gameResult": x} for x in r]}
+    meet = lambda k: {"id": str(k), "uid": f"s:600~l:700~e:{k}~c:{k}", "date": f"20{25 - k}-01-26T20:00:00Z", "statusType": {"completed": True},
+                      "competitors": [{"homeAway": "home", "team": {"id": "22"}, "score": "3"}, {"homeAway": "away", "team": {"id": "11"}, "score": str(k)}]}
+    return json.dumps({"boxscore": {"teams": [team(11, 0), team(22, 1)]}, "format": {}, "gameInfo": {"venue": {"id": "1", "fullName": "Old Ground"}},
+                       "lastFiveGames": [last(11, "WDLWW"), last(22, "LLDLW")], "leaders": [], "odds": [{"header": {"text": "Game Odds"}}],
+                       "header": {"id": "1", "competitions": [{"competitors": [{"homeAway": "home", "score": str(hs)}, {"homeAway": "away", "score": str(as_)}],
+                                  "status": {"displayClock": clock, "type": {"name": "STATUS_HALFTIME" if clock == "HT" else "STATUS_X", "state": state}}}]}, "news": {},
+                       "seasonseries": [{"events": [meet(k) for k in range(meetings)]}],
+                       "keyEvents": [ev(k, *e) for k, e in enumerate(events)], "commentary": [{"play": ev(99, 11, "goal", "Twice", "1'")}]}, separators=(",", ":"), ensure_ascii=False)
 
 
 def epoch(s):       # "2026-12-31 06:30", read as UTC (the tests run with TZ=UTC0)

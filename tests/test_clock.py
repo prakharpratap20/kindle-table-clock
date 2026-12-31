@@ -1,6 +1,6 @@
 """Time, calendar, holidays, weather, air quality, countdown, views and touch."""
 import json, calendar, datetime as dt, glob, os, struct, subprocess, unittest
-from harness import CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast, scoreboard, standings
+from harness import CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast, scoreboard, standings, summary
 
 DATES = [dt.date(2024, 2, 29), dt.date(2026, 12, 31), dt.date(2027, 1, 1), dt.date(2027, 3, 21), dt.date(2028, 2, 29), dt.date(2100, 3, 1)]
 WMO = [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]
@@ -124,8 +124,8 @@ class Matches(ClockTest):
         self.put("day-20270102.json", scoreboard(("2027-01-02T15:00Z", "Nottm Forest", "Brighton"), ("2027-01-02T12:30Z", "A|B", "C", "pre", False)))
         self.put("day-20270120.json", scoreboard())
         self.sh("update_matches")
-        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true|in|0|0|0'|20261231|||0.0|1:eng.1|11|22",
-                         f"{epoch('2027-01-02 12:30')}|AB|C|false|pre||||20270102||||1:eng.1|11|22", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true|pre||||20270102||||1:eng.1|11|22"])
+        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true|in|0|0|0'|20261231|||0.0|1:eng.1|11|22|1",
+                         f"{epoch('2027-01-02 12:30')}|AB|C|false|pre||||20270102||||1:eng.1|11|22|1", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true|pre||||20270102||||1:eng.1|11|22|0"])
         self.assertNotIn("20261220", self.get("urls"))
         self.assertIn("matches unchanged", self.sh("update_matches"))
 
@@ -168,14 +168,14 @@ class Matches(ClockTest):
         go = lambda now="2026-12-31 06:30": self.sh('d=$(live_days); [ -n "$d" ] && update_live $d; next_matches 2', now).splitlines()
         self.assertEqual(self.sh("live_days", "2026-12-31 05:59"), "")            # not before the start
         self.put("day-20261231.json", scoreboard(self.PLAYING)); self.put("urls", "")
-        self.assertEqual(go(), ["Leeds 1 - 0 Everton|Live|28'||||eng.1|11|22", "A v B|Sat 2 Jan|12:30 PM"])
+        self.assertEqual(go(), ["Leeds 1 - 0 Everton|Live|28'||||eng.1|11|22|0", "A v B|Sat 2 Jan|12:30 PM"])
         self.assertEqual(self.get("urls").count("\n"), 1)
         c = self.draw("draw_matches"); self.assertIn("live.png", self.images(c)); self.assertIn("28'", self.texts(c))
-        self.assertEqual(self.sh("next_matches 1", "2026-12-31 06:40"), "Leeds 1 - 0 Everton|Now|score at 28'||||eng.1|11|22")   # no answer for 10 min
+        self.assertEqual(self.sh("next_matches 1", "2026-12-31 06:40"), "Leeds 1 - 0 Everton|Now|score at 28'||||eng.1|11|22|0")   # no answer for 10 min
         self.put("day-20261231.json", scoreboard((*self.PLAYING[:5], 1, 1, "45'+2'", "STATUS_HALFTIME")))
-        self.assertEqual(go("2026-12-31 06:50")[0], "Leeds 1 - 1 Everton|Live|Half time||||eng.1|11|22")
+        self.assertEqual(go("2026-12-31 06:50")[0], "Leeds 1 - 1 Everton|Live|Half time||||eng.1|11|22|0")
         self.put("day-20261231.json", scoreboard((*self.PLAYING[:3], "post", True, 2, 1, "90'+4'", "STATUS_FULL_TIME")))
-        self.assertEqual(go("2026-12-31 07:55")[0], "Leeds 2 - 1 Everton|Today|Full time||||eng.1|11|22")
+        self.assertEqual(go("2026-12-31 07:55")[0], "Leeds 2 - 1 Everton|Today|Full time||||eng.1|11|22|0")
         self.assertEqual(self.sh("live_days", "2026-12-31 07:56"), "")            # over: no more checks
         self.assertEqual(self.sh("next_matches 1", "2026-12-31 08:16"), "A v B|Sat 2 Jan|12:30 PM")
 
@@ -192,7 +192,7 @@ class Matches(ClockTest):
 
     def test_scorers(self):     # the latest of each team, on its side of the minute
         n, c = self.live(2, 1, goals=(("home", "A. Stach", "12'"), ("away", "João Pedro", "25'"), ("home", "D. Calvert-Lewin", "45'+2'")))
-        self.assertEqual(n, "Leeds 2 - 1 Everton|Live|43'|Calvert-Lewin 45+2'|João Pedro 25'|||11|22")
+        self.assertEqual(n, "Leeds 2 - 1 Everton|Live|43'|Calvert-Lewin 45+2'|João Pedro 25'|||11|22|0")
         l, r, m = ([x for x in c if x.text and k in x.text][0] for k in ("Calvert", "Pedro", "43'")); b, = [x for x in c if x.kind == "image"]
         self.assertGreaterEqual(l.left, 56); self.assertLessEqual(1448 - l.right, b.x)            # its box ends before the badge
         self.assertGreater(r.left, m.left); self.assertLessEqual(1448 - r.right, 841)
@@ -203,7 +203,7 @@ class Matches(ClockTest):
         self.assertEqual(self.sh('W=1448; sw=177; ty=0; REG=x; txt() { echo "$2 $7"; }; draw_scorer 0 "Williams-Barnett 45+2\'"').split(" ", 1)[1], "W-Barnett 45+2'")
 
     def test_possession_at_0_0(self):
-        n, c = self.live(0, 0); self.assertEqual(n, "Leeds 0 - 0 Everton|Live|43'|||58||11|22")
+        n, c = self.live(0, 0); self.assertEqual(n, "Leeds 0 - 0 Everton|Live|43'|||58||11|22|0")
         self.assertIn("58%", self.texts(c)); self.assertIn("42%", self.texts(c))
         for clock, name in (("45'+2'", "STATUS_FIRST_HALF"), ("45'", "STATUS_HALFTIME")):
             _, c = self.live(0, 0, clock, name); t = [x for x in c if x.text and "%" in x.text]
@@ -301,6 +301,49 @@ class Matches(ClockTest):
     def test_league_page_without_data(self):
         self.assertIn("The table needs Wi-Fi", self.texts(self.draw("draw_view league:eng.1")))
 
+    def on_screen(self, calls):
+        for k in calls:
+            if k.kind == "text": self.assertGreaterEqual(k.left, 0); self.assertGreaterEqual(k.top, 0); self.assertLessEqual(k.top + k.px, 1072)
+            if k.kind == "box" and k.color == "BLACK": self.assertLessEqual(k.top + k.height, 1072); self.assertLessEqual(k.left + k.width, 1393)
+
+    def test_page_before_a_match(self):
+        for n in (0, 1, 5):
+            c = self.before(n)
+            t = self.texts(c); self.on_screen(c)
+            for x in ("Leeds v Atlético", "Sat 2 Jan  ·  12:30 PM  ·  Old Ground", "11th", "22nd", "Goals scored", "27", "18", "WDLWW", "LLDLW"): self.assertIn(x, t)
+            self.assertEqual(sum(x.startswith("Atlético 3 - ") for x in t), n); self.assertEqual("No earlier meetings" in t, n == 0)
+        self.assertIn("26 Jan 2025", t)
+
+    def before(self, n):
+        self.put(self.FILE, f"{epoch('2027-01-02 12:30')}|Leeds|Atlético|true|pre||||20270102||||1:eng.1|11|22|77\n")
+        self.put("standings.json", standings(30).replace('"111"', '"11"').replace('"122"', '"22"'))
+        self.put("summary-77.json", summary("pre", stats={"totalGoals": (27, 18), "goalsConceded": (14, 25)}, meetings=n))
+        self.sh("update_tables; update_match 77"); return self.draw("draw_view match:77")
+
+    def test_page_of_a_live_match(self):
+        full = {k: (5, 9) for k in ("possessionPct totalShots shotsOnTarget blockedShots wonCorners offsides totalCrosses saves accuratePasses totalPasses totalTackles interceptions totalClearance foulsCommitted yellowCards redCards").split()}
+        goals = [(0, "kickoff", "x", "")] + [(11, "goal", "João Pedro", "7'"), (22, "penalty---scored", "Igor Thiago", "45'+2'"), (11, "own-goal", "Ilia Gruev", "50'"), (11, "goal", "João Pedro", "62'"), (22, "red-card", "Frank Onyeka", "66'"), (22, "yellow-card", "No Body", "67'")]
+        for ev, st in ((goals, full), ((), full), ([(11, "goal", f"Player Number {i}", f"{i}'") for i in range(8)], full), ((), None)):
+            c = self.live_page(summary("in", 3, 1, "68'", st, ev)); t = self.texts(c); self.on_screen(c)
+            self.assertIn("Leeds 3 - 1 Atlético", t); self.assertIn("68'", t); self.assertIn("live.png", self.images(c))
+            self.assertEqual("Interceptions" in t, st is not None)
+            if ev is goals:
+                for x in ("João Pedro 7', 62'", "Ilia Gruev 50' og", "Igor Thiago 45+2' pen", "Frank Onyeka (red card) 66'"): self.assertIn(x, t)
+                self.assertFalse([x for x in t if "Twice" in x or "Body" in x or "Helper" in x])
+        self.assertIn("58%", t); self.assertIn("90%", t); self.assertIn("50%", t)
+        self.assertIn("Half time", self.texts(self.live_page(summary(clock="HT")))); self.assertIn("Full time  ·  Old Ground", self.texts(self.live_page(summary("post", 2, 2))))
+
+    def live_page(self, page):
+        self.put(self.FILE, f"{epoch('2026-12-31 05:20')}|Leeds|Atlético|true|in|2|1|60'|20261231||||1:eng.1|11|22|77\n")
+        self.put("summary-77.json", page); self.sh('date +%s > "$MATCHES_OK"; update_match 77'); return self.draw("draw_view match:77")
+
+    def test_match_page_without_data(self):
+        self.live_page(summary()); page = "tmp/tableclock/match-77"; old = self.get(page); self.assertTrue(old)
+        self.put("summary-77.json", "<html>"); self.sh("update_match 77", "2026-12-31 06:31"); self.assertEqual(self.get(page), old)      # a failure keeps the page
+        os.remove(self.p(page)); self.assertIn("Loading...", self.texts(self.draw("draw_view match:77")))
+        self.assertIn("This match is over", self.texts(self.draw("draw_view match:78")))
+        for now, want in (("2026-12-31 05:19", "no"), ("2026-12-31 05:20", "yes"), ("2026-12-31 08:21", "no")): self.assertEqual(self.sh("match_on 77 && echo yes || echo no", now), want)
+
     def test_tap_on_a_logo(self):
         fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos")
         for n in os.listdir(src): os.symlink(os.path.join(src, n), os.path.join(fonts, n))
@@ -310,6 +353,8 @@ class Matches(ClockTest):
         tap = "draw_all; section_at 130 760; section_at 130 950; section_at 500 760; section_at 130 600"
         self.put(self.FILE, row("A", "1:uefa.champions") + row("B", "2:eng.1"))
         self.assertEqual(self.sh("layout; " + tap, config=self.TWO), "league:uefa.champions\nleague:eng.1\nmatches\ncalendar")
+        self.put(self.FILE, "".join(row(h, f"2:eng.1|11|22|{k}") for h, k in (("A", 71), ("B", 72))))
+        self.assertEqual(self.sh("layout; draw_all; section_at 500 760; section_at 500 950", config=self.TWO), "match:71\nmatch:72")
         self.put(self.FILE, row("A", "2:eng.1") + row("B", "2:eng.1"))
         self.assertEqual(self.sh("layout; " + tap, config=self.TWO), "league:eng.1\nleague:eng.1\nmatches\ncalendar")
 
