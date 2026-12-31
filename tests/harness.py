@@ -11,12 +11,14 @@ CLOCK = os.path.join(ROOT, "clock")
 SHELL = shutil.which("dash") or "/bin/sh"     # close to the Kindle's busybox sh
 
 STUBS = {
-    "date": 'if /bin/date -r 0 +%s >/dev/null 2>&1; then exec /bin/date -r "$FAKE_NOW" "$@"\n'
+    "date": 'case "$1 $2" in "-d @"*) FAKE_NOW=${2#@}; shift 2;; esac\n'      # date -d @EPOCH, as on the Kindle
+            'if /bin/date -r 0 +%s >/dev/null 2>&1; then exec /bin/date -r "$FAKE_NOW" "$@"\n'
             'else exec /bin/date -d "@$FAKE_NOW" "$@"; fi',
     "fbink": 'printf "%s\\037" "$@" >> "$BOX/calls"; echo >> "$BOX/calls"',
     # canned answers: $BOX/forecast.json and $BOX/air.json; no file = no network
     "curl": 'for u; do :; done; echo "$u" >> "$BOX/urls"\n'
-            'case "$u" in *air-quality*) cat "$BOX/air.json";; *) cat "$BOX/forecast.json";; esac 2>/dev/null',
+            'case "$u" in *scoreboard?dates=*) cat "$BOX/day-${u##*=}.json";; *scoreboard) cat "$BOX/league.json";;\n'
+            '*air-quality*) cat "$BOX/air.json";; *) cat "$BOX/forecast.json";; esac 2>/dev/null',
     "lipc-get-prop": 'case $2 in wirelessEnable) cat "$BOX/wifi";; cmState) cat "$BOX/state";; esac',
     "lipc-set-prop": 'echo "set $2=$3" >> "$BOX/lipc"; [ "$2" = wirelessEnable ] && echo "$3" > "$BOX/wifi"; exit 0',
     "route": 'echo "0.0.0.0 10.0.0.1 0.0.0.0 UG"',
@@ -49,6 +51,18 @@ def air(pm25=45, pm10=80, us=112):
     return json.dumps({"current": {"time": "x", "us_aqi": us},
                        "hourly": {"time": ["2026-12-31T%02d:00" % (h % 24) for h in range(25)],
                                   "pm2_5": [pm25] * 24 + [None], "pm10": [pm10] * 24 + [None]}}, separators=(",", ":"))
+
+
+def scoreboard(*matches, days=()):     # (utc start, home, away[, state[, time confirmed]])
+    ev = []
+    for i, m in enumerate(matches):
+        d, h, a, state, ok = (*m, "pre", True)[:5] if len(m) == 3 else (*m, True)[:5]
+        team = lambda side, n: {"id": "1", "uid": "s:600~t:1", "homeAway": side, "team": {"displayName": n + " FC", "shortDisplayName": n}}
+        ev.append({"id": str(i), "uid": f"s:600~l:700~e:{i}", "date": d, "name": f"{a} at {h}", "competitions": [
+            {"id": str(i), "uid": f"s:600~l:700~e:{i}~c:{i}", "date": d, "timeValid": ok, "status": {"type": {"state": state}},
+             "competitors": [team("home", h), team("away", a)]}]})
+    return json.dumps({"leagues": [{"id": "700", "uid": "s:600~l:700", "calendar": [f"{d}T08:00Z" for d in days]}], "events": ev},
+                      separators=(",", ":"), ensure_ascii=False)
 
 
 def epoch(s):       # "2026-12-31 06:30", read as UTC (the tests run with TZ=UTC0)

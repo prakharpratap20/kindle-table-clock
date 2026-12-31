@@ -11,9 +11,11 @@ H24=0                                    # 1 = 24-hour clock
 WEEK_START=sun                           # sun | mon: first column of the calendar
 HOLIDAYS=off                             # a list in holidays/ (e.g. india), or off
 MIDDLE_CARD=aqi                          # aqi | countdown: the middle card
+MATCHES=off                              # a football league (eng.1 = Premier League), or off
 SYNC_HOST=""                             # computer to fetch updates from (ip:port), or empty; searched for if it moves
 SYNC_KEY=""                              # shared secret that signs those updates
 SYNC_EVERY=60                            # seconds between update checks
+MATCHES_EVERY=21600                      # seconds between fixture list checks
 WEATHER_EVERY=900                        # seconds between weather checks
 FLASH_EVERY=30                           # full flashing refresh every N minutes
 VIEW_TIMEOUT=45                          # seconds a full-screen view stays (not the big clock: it stays until tapped)
@@ -38,6 +40,7 @@ CDFILE=${CDFILE:-$SRC/countdown}         # the day the countdown ends (YYYY-MM-D
 CDMONTH=/tmp/tableclock.cdmonth          # what the countdown picker shows: "YYYY" (months) or "YYYY M" (days)
 WEATHER=$DIR/weather
 DRAWN=$DIR/drawn
+MATCHFILE=$DIR/matches                   # upcoming matches: "epoch|home|away|time confirmed (true|false)"
 WEATHER_OK=$DIR/weather_ok               # time (epoch) of the last weather fetch that worked
 HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
 WIFIOFF=$SRC/wifi_off                    # exists while wifi_reconnect has Wi-Fi turned off
@@ -77,6 +80,10 @@ layout() {
   ROWS=$(( ($(slot1 "$_y" "$_m") + $(mdays "$_y" "$_m") + 6) / 7 ))
   case $ROWS in 4) CRH=105; CNPX=74; TODAY=90;; 5) CRH=84; CNPX=60; TODAY=74;; *) CRH=70; CNPX=50; TODAY=62;; esac
   KX=947; KW=445; KH=320                          # cards: left edge, width, height
+  # With matches on, only this week is shown (always at the 4-row size), then two matches below a line level with the cards'.
+  if [ "$MATCHES" != off ]; then
+    ROWS=4; CNPX=74; TODAY=90; CDOW=512; CROW=574; CRH=90; MLINE=$(( MG + 2 * KH )); MRH=158
+  fi
 }
 
 # ---- Time + date (AM/PM lives in the date line so the digits stay centred) -------
@@ -181,6 +188,74 @@ update_weather() {
     log "weather ${t}C aqi=${v:-?} (changed)"
   fi
   date +%s > "$WEATHER_OK.tmp" && mv "$WEATHER_OK.tmp" "$WEATHER_OK"
+}
+# ---- Football matches (ESPN's public feed, over plain HTTP) ----------------------------
+# The league's scoreboard lists its match days; fetch those from today on until there
+# are enough upcoming matches.
+UTC_EPOCH='function ep(s,  y, m, d, a) {   # "2027-01-01T20:00Z" -> seconds since 1970
+  y = substr(s, 1, 4); m = substr(s, 6, 2); d = substr(s, 9, 2)
+  a = int((14 - m) / 12); y = y + 4800 - a; m = m + 12 * a - 3
+  d = d + int((153 * m + 2) / 5) + 365 * y + int(y / 4) - int(y / 100) + int(y / 400) - 32045 - 2440588
+  return d * 86400 + substr(s, 12, 2) * 3600 + substr(s, 15, 2) * 60 }'
+match_days() { # scoreboard JSON on stdin -> the league's match days from today on, YYYYMMDD
+  sed -n 's/.*"calendar":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' '\n' |
+    awk -v now="$(date +%s)" "$UTC_EPOCH"' /^20/ { if (ep($0) + 93600 > now) print substr($0, 1, 4) substr($0, 6, 2) substr($0, 9, 2) }'
+}
+parse_matches() { # scoreboard JSON on stdin -> MATCHFILE lines for matches that aren't over
+  awk "$UTC_EPOCH"'
+    function after(s, k,  i) { i = index(s, k); if (!i) return ""; s = substr(s, i + length(k)); return s }
+    function val(s, k) { s = after(s, k); return substr(s, 1, index(s, "\"") - 1) }
+    function team(s, side) { return val(after(s, "\"homeAway\":\"" side "\""), "\"shortDisplayName\":\"") }
+    { n = split($0, e, /"uid":"s:[0-9]+~l:[0-9]+~e:/)
+      for (i = 2; i <= n; i++) if (e[i] ~ /^[0-9]+~c:/) {      # one match
+        h = team(e[i], "home"); a = team(e[i], "away"); d = val(e[i], "\"date\":\"")
+        gsub(/[|\\]/, "", h); gsub(/[|\\]/, "", a)
+        if (h == "" || a == "" || d == "" || val(e[i], "\"state\":\"") == "post") continue
+        printf "%d|%s|%s|%s\n", ep(d), h, a, (index(e[i], "\"timeValid\":false") ? "false" : "true") } }'
+}
+update_matches() {
+  url="http://site.api.espn.com/apis/site/v2/sports/soccer/$MATCHES/scoreboard"
+  j=$(fetch "$url" 2>/dev/null)
+  case "$j" in *'"calendar":['*) ;; *) log "matches: fetch failed"; return 1;; esac
+  : > "$MATCHFILE.tmp" || return 1
+  for d in $(echo "$j" | match_days | head -n 5); do
+    j=$(fetch "$url?dates=$d" 2>/dev/null)
+    case "$j" in *'"events":['*) ;; *) log "matches: fetch failed for $d"; return 1;; esac
+    echo "$j" | parse_matches >> "$MATCHFILE.tmp"
+    [ "$(wc -l < "$MATCHFILE.tmp")" -ge 12 ] && break
+  done
+  sort -t'|' -k1,1n "$MATCHFILE.tmp" > "$MATCHFILE.new" && rm -f "$MATCHFILE.tmp"
+  if cmp -s "$MATCHFILE.new" "$MATCHFILE"; then rm -f "$MATCHFILE.new"; log "matches unchanged"
+  else mv "$MATCHFILE.new" "$MATCHFILE"; log "matches: $(wc -l < "$MATCHFILE" | tr -d ' ') upcoming (changed)"; fi
+}
+matches_loop() {
+  while [ ! -f "$STOP" ]; do
+    if update_matches; then sleep "$MATCHES_EVERY"; else sleep 600; fi
+  done
+}
+local_time() { # local_time EPOCH -> "YYYY M D HHMM" in the clock's time zone
+  if [ "$(date -d @0 +%s 2>/dev/null)" = 0 ]; then set -- $(date -d "@$1" '+%Y %m %d %H%M')
+  else   # no "date -d @": today's offset from UTC (an hour out across a clock change)
+    set -- $(awk -v t="$1" -v z="$(date +%z)" 'BEGIN {
+      o = substr(z, 2, 2) * 3600 + substr(z, 4, 2) * 60; if (substr(z, 1, 1) == "-") o = -o
+      t += o; s = t % 86400; n = int(t / 86400) + 2440588
+      a = n + 32044; b = int((4 * a + 3) / 146097); c = a - int(146097 * b / 4); d = int((4 * c + 3) / 1461)
+      e = c - int(1461 * d / 4); m = int((5 * e + 2) / 153)
+      printf "%d %d %d %02d%02d", 100 * b + d - 4800 + int(m / 10), m + 3 - 12 * int(m / 10), e - int((153 * m + 2) / 5) + 1, int(s / 3600), int(s % 3600 / 60) }')
+  fi
+  echo "$1 $(num "$2") $(num "$3") $4"
+}
+next_matches() { # next_matches N -> up to N lines "Home v Away|Tomorrow|1:30 AM"; one being played counts
+  now=$(date +%s); tj=$(jdn "$(date +%Y)" "$(num "$(date +%m)")" "$(num "$(date +%d)")")
+  awk -F'|' -v now="$now" -v n="$1" '$1 + 6900 > now && k++ < n' "$MATCHFILE" 2>/dev/null |
+  while IFS='|' read -r e h a ok; do
+    set -- $(local_time "$e"); in=$(( $(jdn "$1" "$2" "$3") - tj ))
+    case $in in 0) w=Today;; 1) w=Tomorrow;;
+      *) w="$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$1" "$2" "$3") + 1 ))) $3 $(echo "$MONS" | cut -d' ' -f"$2")";; esac
+    t=$(hm "$4"); [ "$ok" = false ] && t="time to be confirmed"
+    [ "$e" -le "$now" ] && { w=Now; t="started $t"; }
+    echo "$h v $a|$w|$t"
+  done
 }
 # ---- Updates over Wi-Fi --------------------------------------------------------------
 # Every SYNC_EVERY seconds, ask SYNC_HOST (tools/sync-server.py on a computer) for its
@@ -348,7 +423,7 @@ next_holiday() { # sets HNAME, HDAY ("Fri 25 Dec"), HIN (days away; empty if the
   HIN=$(( $(jdn "$hy" "$hm" "$hdd") - $(jdn "$Y" "$M" "$D") ))
   HDAY="$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$hy" "$hm" "$hdd") + 1 ))) $hdd $(echo "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec" | cut -d' ' -f"$hm")"
 }
-draw_calendar() {
+draw_calendar() { # this month, or only this week when matches are shown
   Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
   cw=$(( CELL * 7 ))
   i=0
@@ -358,8 +433,10 @@ draw_calendar() {
     txt "$MED" "$CDPX" "$CDOW" "$x" $(( W - x - CELL )) c "$n"
     i=$((i + 1))
   done
+  px=$CNPX
+  [ "$MATCHES" != off ] && { draw_week; return; }
   first=$(slot1 "$Y" "$M"); last=$(mdays "$Y" "$M")
-  d=1; slot=$first; px=$CNPX
+  d=1; slot=$first
   while [ $d -le "$last" ]; do
     col=$(( slot % 7 )); row=$(( slot / 7 ))
     x=$(( CX + col * CELL )); y=$(( CROW + row * CRH ))
@@ -373,6 +450,39 @@ draw_calendar() {
         box $(( y + CRH / 2 + CNPX / 2 + 8 )) $(( x + CELL / 2 - 4 )) 8 8 BLACK
     fi
     d=$((d + 1)); slot=$((slot + 1))
+  done
+}
+
+draw_week() { # the row of dates of this week; it can reach into the month before or after
+  col=0; d=$(( D - ($(slot1 "$Y" "$M") + D - 1) % 7 )); y=$CROW
+  while [ $col -lt 7 ]; do
+    x=$(( CX + col * CELL )); wy=$Y; wm=$M; wd=$d
+    if [ $d -lt 1 ]; then
+      wm=$((M - 1)); [ $wm -lt 1 ] && { wm=12; wy=$((Y - 1)); }
+      wd=$(( d + $(mdays "$wy" "$wm") ))
+    elif [ $d -gt "$(mdays "$Y" "$M")" ]; then
+      wd=$(( d - $(mdays "$Y" "$M") )); wm=$((M + 1)); [ $wm -gt 12 ] && { wm=1; wy=$((Y + 1)); }
+    fi
+    if [ $d -eq "$D" ]; then img "$DIR/fonts/today/landscape4-$d.png" $(( x + (CELL - TODAY) / 2 )) "$y"
+    else
+      txt "$REG" "$px" $(( y + (CRH - px) / 2 )) "$x" $(( W - x - CELL )) c "$wd"
+      [ -f "$HOLFILE" ] && is_holiday "$wy" "$wm" "$wd" && box $(( y + CRH + 4 )) $(( x + CELL / 2 - 4 )) 8 8 BLACK
+    fi
+    col=$((col + 1)); d=$((d + 1))
+  done
+}
+draw_matches() { # the next two matches, under the week
+  box "$MLINE" "$MG" $(( LW - 2 * MG )) 3 BLACK
+  MSHOWN=$(next_matches 2)
+  if [ -z "$MSHOWN" ]; then
+    [ -f "$MATCHFILE" ] && t="No matches scheduled" || t="Matches need Wi-Fi"
+    txt "$MED" 56 $(( MLINE + MRH - 28 )) "$TL" $(( W - TR )) c "$t"; return
+  fi
+  y=$(( MLINE + 22 ))
+  echo "$MSHOWN" | while IFS='|' read -r who day at; do
+    txt "$SEMI" "$(fitpx MED 66 $(( LW - 2 * MG )) "$who")" "$y" "$TL" $(( W - TR )) c "$who"
+    txt "$REG" 50 $(( y + 72 )) "$TL" $(( W - TR )) c "$day  ·  $at"
+    y=$(( y + MRH ))
   done
 }
 
@@ -705,6 +815,24 @@ view_calendar() {
   done
 }
 
+matches_changed() { # is what draw_matches last showed out of date? (a match started or ended)
+  [ "$MATCHES" != off ] && { [ "$MATCHFILE" -nt "$DRAWN" ] || [ "$(next_matches 2)" != "$MSHOWN" ]; }
+}
+view_matches() { # the next 8 matches: day, time, teams
+  view_title "Upcoming matches"
+  next_matches 8 > /tmp/tableclock.next; y=150; last=""
+  while IFS='|' read -r who day at; do
+    [ "$at" = "time to be confirmed" ] && at="time TBC"
+    [ "$day" = "$last" ] || txt "$SEMI" 58 "$y" "$VW_M" 0 l "$day"
+    last=$day
+    txt "$REG" "$(fitpx REG 58 330 "$at")" "$y" 340 0 l "$at"
+    txt "$MED" "$(fitpx MED 62 $(( W - VW_M - 690 )) "$who")" $(( y - 2 )) 690 0 l "$who"
+    y=$(( y + 113 ))
+  done < /tmp/tableclock.next
+  rm -f /tmp/tableclock.next
+  [ $y -gt 150 ] || { [ -f "$MATCHFILE" ] && nodata "No matches scheduled" || nodata "Matches need Wi-Fi"; }
+}
+
 # The countdown picker, in two steps: a year of months (tap one), then that month's
 # days (tap one to count down to it). Arrows step years or months; tapping the month
 # name goes back to the months; a tap anywhere else goes back to the clock.
@@ -805,12 +933,13 @@ draw_view() { # draw_view NAME: one of the full-screen views
   box 0 0 "$W" "$H" WHITE
   case "$1" in
     time) view_time;; weather) view_weather;; aqi) view_aqi;;
-    holidays) view_holidays;; calendar) view_calendar;; countdown) view_countdown;;
+    holidays) view_holidays;; calendar) view_calendar;; matches) view_matches;; countdown) view_countdown;;
   esac
 }
 section_at() { # section_at X Y -> which part of the screen is there
   if [ "$1" -lt "$LW" ]; then
-    if [ "$2" -lt $(( CDOW - 20 )) ]; then echo time; else echo calendar; fi
+    if [ "$2" -lt $(( CDOW - 20 )) ]; then echo time
+    elif [ "$MATCHES" != off ] && [ "$2" -ge "$MLINE" ]; then echo matches; else echo calendar; fi
   elif [ "$2" -lt $(( MG + KH )) ]; then echo weather
   elif [ "$2" -lt $(( MG + 2 * KH )) ]; then
     if [ "$MIDDLE_CARD" = countdown ]; then echo countdown; else echo aqi; fi
@@ -825,6 +954,7 @@ draw_all() {
   draw_time
   draw_cards
   draw_calendar
+  [ "$MATCHES" != off ] && draw_matches
   touch "$DRAWN"
 }
 
@@ -912,6 +1042,7 @@ touch_loop() {
 # ---- Preview mode (used on the Mac to render the layout) -----------------------------
 if [ -n "$PREVIEW" ]; then
   [ -n "$PREVIEW_WEATHER" ] && update_weather >&2
+  [ -n "$PREVIEW_WEATHER" ] && [ "$MATCHES" != off ] && update_matches >&2
   [ -n "$PREVIEW_SET" ] && echo "$PREVIEW_SET" >> "$WEATHER"   # e.g. "C=61 T=-10"
   [ -n "$PREVIEW_AGE" ] && echo $(( $(date +%s) - PREVIEW_AGE )) > "$WEATHER_OK"   # pretend the weather is this old
   if [ -n "$PREVIEW_VIEW" ]; then draw_view "$PREVIEW_VIEW"; else draw_all; fi; refresh; exit 0
@@ -979,6 +1110,7 @@ START=$(date +%s)
 [ -n "$TOUCHDEV" ] && { touch_loop "$TOUCHDEV" & PIDS="$PIDS $!"; }
 [ -n "$POWERDEV" ] && { power_loop "$POWERDEV" & PIDS="$PIDS $!"; }
 weather_loop & PIDS="$PIDS $!"
+[ "$MATCHES" != off ] && { matches_loop & PIDS="$PIDS $!"; }
 [ -n "$SYNC_HOST" ] && [ -n "$SYNC_KEY" ] && { sync_loop & PIDS="$PIDS $!"; }
 echo $PIDS > /tmp/tableclock.pids
 
@@ -1018,12 +1150,12 @@ while [ ! -f "$STOP" ]; do
       [ "$VIEW" = time ] && { draw_view time; refresh; }
     elif [ "$(date +%d)" != "$lastday" ] || [ $((n % FLASH_EVERY)) -eq 0 ]; then
       lastday=$(date +%d); draw_all; refresh flash
-    elif [ "$WEATHER" -nt "$DRAWN" ] || [ "$(stale)" != "$STALE" ]; then
+    elif [ "$WEATHER" -nt "$DRAWN" ] || [ "$(stale)" != "$STALE" ] || matches_changed; then
       draw_all; refresh
     else
       draw_time; refresh_time
     fi
-  elif [ "$VIEW" = main ] && [ "$WEATHER" -nt "$DRAWN" ]; then
+  elif [ "$VIEW" = main ] && { [ "$WEATHER" -nt "$DRAWN" ] || [ "$MATCHFILE" -nt "$DRAWN" ]; }; then
     draw_all; refresh
   fi
   # In a view, look for taps 5 times a second (busybox usleep); otherwise once a second.

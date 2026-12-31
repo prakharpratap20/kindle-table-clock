@@ -1,6 +1,6 @@
 """Time, calendar, holidays, weather, air quality, countdown, views and touch."""
 import calendar, datetime as dt, glob, os, struct, subprocess, unittest
-from harness import CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast
+from harness import CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast, scoreboard
 
 DATES = [dt.date(2024, 2, 29), dt.date(2026, 12, 31), dt.date(2027, 1, 1), dt.date(2027, 3, 21), dt.date(2028, 2, 29), dt.date(2100, 3, 1)]
 WMO = [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]
@@ -101,6 +101,69 @@ class Holidays(ClockTest):
             with open(f) as h: days = [l.split(" ", 1) for l in h.read().splitlines() if l and not l.startswith("#")]
             for d, name in days:
                 dt.date.fromisoformat(d); self.assertTrue(name.strip())
+
+
+class Matches(ClockTest):
+    CONFIG = "AQI_SCALE=off; HOLIDAYS=off; MATCHES=eng.1; WEEK_START=mon"
+    FILE = "tmp/tableclock/matches"
+
+    def fixtures(self, *m):     # (UTC start, home, away[, time confirmed])
+        self.put(self.FILE, "".join(f"{epoch(x[0])}|{x[1]}|{x[2]}|{x[3] if len(x) > 3 else 'true'}\n" for x in m))
+
+    def test_fetch(self):
+        self.put("league.json", scoreboard(days=["2026-12-20", "2026-12-31", "2027-01-02", "2027-01-20"]))
+        self.put("day-20261231.json", scoreboard(("2026-12-31T01:00Z", "Old", "Over", "post"), ("2026-12-31T06:00Z", "Leeds", "Everton", "in")))
+        self.put("day-20270102.json", scoreboard(("2027-01-02T15:00Z", "Nottm Forest", "Brighton"), ("2027-01-02T12:30Z", "A|B", "C", "pre", False)))
+        self.put("day-20270120.json", scoreboard())
+        self.sh("update_matches")
+        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true",
+                         f"{epoch('2027-01-02 12:30')}|AB|C|false", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true"])
+        self.assertNotIn("20261220", self.get("urls"))
+        self.assertIn("matches unchanged", self.sh("update_matches"))
+
+    def test_failed_fetch_keeps_the_old_list(self):
+        self.fixtures(("2027-01-01 20:00", "Leeds", "Everton")); old = self.get(self.FILE)
+        self.assertIn("failed", self.sh("update_matches || echo failed"))
+        self.put("league.json", scoreboard(days=["2027-01-02"])); self.assertIn("failed for 20270102", self.sh("update_matches"))
+        self.assertEqual(self.get(self.FILE), old)
+
+    def test_when(self):
+        self.fixtures(("2026-12-31 04:00", "Old", "Over"), ("2026-12-31 06:00", "Leeds", "Everton"), ("2026-12-31 18:29", "A", "B"),
+                      ("2026-12-31 18:30", "C", "D"), ("2027-01-01 20:00", "E", "F", "false"))
+        self.assertEqual(self.sh("next_matches 9", config='TZ="IST-5:30"').splitlines(),
+                         ["Leeds v Everton|Now|started 11:30 AM", "A v B|Today|11:59 PM", "C v D|Tomorrow|12:00 AM", "E v F|Sat 2 Jan|time to be confirmed"])
+
+    def test_local_time_with_and_without_date_d(self):
+        old = 'date() { case "$1" in -d) return 1;; +%z) echo "$Z";; esac; }\n'
+        for s, tz, z, want in (("2027-01-01 20:00", "IST-5:30", "+0530", "2027 1 2 0130"), ("2028-03-01 02:15", "X4", "-0400", "2028 2 29 2215")):
+            self.assertEqual(self.sh(f"local_time {epoch(s)}", config=f'TZ="{tz}"'), want)
+            self.assertEqual(self.sh(f"Z={z}\n{old}local_time {epoch(s)}"), want)
+
+    def test_week_across_months_and_years(self):
+        for now, ws, want, today in (("2026-12-31 10:00", "mon", [28, 29, 30, 1, 2, 3], 31), ("2027-01-02 10:00", "sun", [27, 28, 29, 30, 31, 1], 2),
+                                     ("2027-03-01 10:00", "mon", [2, 3, 4, 5, 6, 7], 1), ("2027-02-28 10:00", "mon", [22, 23, 24, 25, 26, 27], 28)):
+            c = self.draw("draw_calendar", now, f"WEEK_START={ws}")
+            self.assertEqual(self.texts(c)[7:], [str(d) for d in want]); self.assertEqual(self.images(c), [f"today/landscape4-{today}.png"])
+            for x in c: self.assertTrue(x.kind != "image" or os.path.exists(x.file))
+
+    def test_screen_and_view(self):
+        self.fixtures(("2027-01-01 20:00", "Leeds", "Everton"), ("2027-01-02 12:30", "Brighton", "Man Utd"), ("2027-01-02 15:00", "Arsenal", "Ipswich"))
+        t = self.texts(self.draw()); self.assertEqual(t[-4:], ["Leeds v Everton", "Tomorrow  ·  8:00 PM", "Brighton v Man Utd", "Sat 2 Jan  ·  12:30 PM"])
+        t = self.texts(self.draw("draw_view matches")); self.assertIn("Arsenal v Ipswich", t)
+        self.assertEqual(t.count("Sat 2 Jan"), 1)
+
+    def test_nothing_to_show(self):
+        self.assertIn("Matches need Wi-Fi", self.texts(self.draw())); self.put(self.FILE, "")
+        self.assertIn("No matches scheduled", self.texts(self.draw())); self.assertIn("No matches scheduled", self.texts(self.draw("draw_view matches")))
+
+    def test_redraw_when_a_match_ends(self):
+        self.fixtures(("2026-12-31 05:00", "Leeds", "Everton"), ("2027-01-01 20:00", "A", "B"))
+        s = 'touch "$DRAWN"; MSHOWN=$(next_matches 2); matches_changed && echo yes || echo no; FAKE_NOW=$((FAKE_NOW + 1800)); matches_changed && echo yes || echo no'
+        self.assertEqual(self.sh(s), "no\nyes")
+
+    def test_tap(self):
+        self.assertEqual(self.sh("layout; section_at 400 600; section_at 400 800; section_at 400 200"), "calendar\nmatches\ntime")
+        self.assertEqual(self.sh("layout; section_at 400 800", config="MATCHES=off"), "calendar")
 
 
 class Weather(ClockTest):

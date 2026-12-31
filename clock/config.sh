@@ -23,6 +23,11 @@ WEEK_START=sun
 # you pick: tap the card to choose it on a calendar).
 MIDDLE_CARD=aqi
 
+# Football: the next two matches of a league, under the calendar, which then shows only
+# this week (tap it for the month). eng.1 = Premier League, esp.1 = La Liga,
+# ita.1 = Serie A, ger.1 = Bundesliga, ind.1 = Indian Super League; or off.
+MATCHES=off
+
 # Holidays: a dot under each one on the calendar, and a line for the next one.
 # The name of a list in the holidays folder (india), or off.
 HOLIDAYS=off
