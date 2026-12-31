@@ -73,7 +73,7 @@ layout() {
   # Left: time at the top, date, then the month (no header). Right: cards for
   # weather, air quality and the next holiday, separated by thin lines.
   LW=897; MG=56                                   # left column width, outer margin
-  TL=0; TR=$LW; TP=526; TTOP=0; DTOP=422; DPX=58  # time digits start 84 px down
+  TL=0; TR=$LW; TP=526; TTOP=0; DTOP=422; DPX=58; DIC=42  # time digits start 84 px down
   CELL=109; CX=66; CDOW=519; CDPX=48; CROW=593
   # Calendar rows this month (4-6) decide the size of the dates.
   _y=$(date +%Y); _m=$(num "$(date +%m)")
@@ -94,7 +94,12 @@ draw_time() {
   T="$hh:$mm"
   box "$TTOP" "$TL" $(( TR - TL )) $(( DTOP + DPX - TTOP + 10 )) WHITE
   txt "$BEBAS" "$TP" "$TTOP" "$TL" $(( W - TR )) c "$T"
-  txt "$SEMI" "$DPX" "$DTOP" "$TL" $(( W - TR )) c "$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"
+  # weekday, calendar symbol, date: placed one after the other, centred together
+  d1=$(date +%A); d2="$(num "$(date +%d)")$(date '+ %B')$ap"; w1=$(textw SEMI "$DPX" "$d1")
+  x=$(( TL + (TR - TL - w1 - DIC - 36 - $(textw SEMI "$DPX" "$d2")) / 2 ))
+  txt "$SEMI" "$DPX" "$DTOP" "$x" 0 l "$d1"
+  img "$DIR/fonts/calendar.png" $(( x + w1 + 18 )) $(( DTOP + 8 ))
+  txt "$SEMI" "$DPX" "$DTOP" $(( x + w1 + DIC + 36 )) 0 l "$d2"
 }
 refresh_time() { refresh "$TTOP" "$TL" $(( TR - TL )) $(( DTOP + DPX - TTOP + 10 )); }
 # ---- Weather --------------------------------------------------------------------
@@ -492,8 +497,9 @@ draw_matches() { # the next two matches, under the week, beside the league's log
 # ---- Text widths (the Kindle can't measure text, so: advance widths per 1000 px) ----
 MED_W="159 208 338 509 464 523 532 192 237 237 390 434 219 365 230 318 521 282 429 429 476 433 446 414 434 446 215 213 434 434 434 401 585 558 494 543 588 468 449 613 564 211 392 533 437 668 568 631 479 651 498 442 492 548 553 780 554 534 467 271 318 271 358 382 233 460 460 387 460 424 320 456 437 185 192 405 183 683 437 448 460 460 337 342 301 411 405 599 404 411 358 259 223 258 434"
 REG_W="165 207 318 508 468 525 523 188 241 241 389 431 219 365 231 310 520 275 429 427 474 430 448 417 436 448 215 213 430 431 430 401 595 553 495 546 587 469 449 614 561 205 394 529 438 666 564 630 480 649 500 441 496 542 546 779 549 528 463 269 310 268 360 401 223 463 462 388 463 425 317 459 434 179 183 395 175 678 434 450 462 463 333 339 292 410 406 596 400 408 355 257 221 257 430"
-textw() { # textw MED|REG PX TEXT -> width in px (no kerning; close enough to place things)
-  if [ "$1" = MED ]; then _t=$MED_W; _dg=312; _md=116; else _t=$REG_W; _dg=314; _md=103; fi
+SEMI_W="155 217 350 517 471 533 540 195 241 241 389 440 222 367 234 312 524 291 439 437 479 439 451 417 440 451 223 218 440 440 440 399 593 567 501 544 593 478 459 617 572 222 407 546 441 675 577 635 489 651 508 452 499 552 560 787 561 539 475 274 312 274 364 391 244 467 467 390 467 429 333 460 446 197 204 419 196 688 446 452 467 467 344 352 309 419 415 610 415 417 370 265 231 265 440"
+textw() { # textw MED|SEMI|REG PX TEXT -> width in px (no kerning; close enough to place things)
+  if [ "$1" = MED ]; then _t=$MED_W; _dg=312; _md=116; elif [ "$1" = SEMI ]; then _t=$SEMI_W; _dg=313; _md=130; else _t=$REG_W; _dg=314; _md=103; fi
   awk -v px="$2" -v s="$3" -v t="$_t" -v dg="$_dg" -v md="$_md" 'BEGIN {
     n = split(t, w, " "); a = " !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     for (i = 1; i <= length(s); i++) { c = substr(s, i, 1)
