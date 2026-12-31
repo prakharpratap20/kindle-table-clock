@@ -17,7 +17,8 @@ STUBS = {
     "fbink": 'printf "%s\\037" "$@" >> "$BOX/calls"; echo >> "$BOX/calls"',
     # canned answers: $BOX/forecast.json and $BOX/air.json; no file = no network
     "curl": 'for u; do :; done; echo "$u" >> "$BOX/urls"\n'
-            'case "$u" in *scoreboard?dates=*) cat "$BOX/day-${u##*=}.json";; *scoreboard) cat "$BOX/league.json";;\n'
+            'l=${u%/scoreboard*}; l=${l##*/}; [ "$l" = eng.1 ] && l= || l=$l-\n'
+            'case "$u" in *scoreboard?dates=*) cat "$BOX/${l}day-${u##*=}.json";; *scoreboard) cat "$BOX/${l}league.json";;\n'
             '*air-quality*) cat "$BOX/air.json";; *) cat "$BOX/forecast.json";; esac 2>/dev/null',
     "lipc-get-prop": 'case $2 in wirelessEnable) cat "$BOX/wifi";; cmState) cat "$BOX/state";; esac',
     "lipc-set-prop": 'echo "set $2=$3" >> "$BOX/lipc"; [ "$2" = wirelessEnable ] && echo "$3" > "$BOX/wifi"; exit 0',

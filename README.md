@@ -182,7 +182,11 @@ league's next two matches in the Kindle's time zone, from ESPN's public feed. Th
 calendar then shows only this week; tap it for the whole month, or tap the matches for
 the next eight. During a match the score is checked every minute and shown with a LIVE
 badge, the minute and each team's latest scorer (possession at 0-0); with more
-than two at once, the ones shown change every minute. The result stays until 2 h 15 min after the start.
+than two at once, the ones shown change every minute. The result stays until 2 h 15 min
+after the start.
+
+Several leagues work too, most important first: with `MATCHES="uefa.champions eng.1"`,
+Champions League matches come first when both are on, or start, at the same time.
 
 To show the league's logo beside the matches, run
 `tools/make_league_logo.py logo.png eng.1` on a PNG with a transparent background and

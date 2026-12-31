@@ -1,5 +1,5 @@
 """Time, calendar, holidays, weather, air quality, countdown, views and touch."""
-import calendar, datetime as dt, glob, os, struct, subprocess, unittest
+import json, calendar, datetime as dt, glob, os, struct, subprocess, unittest
 from harness import CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast, scoreboard
 
 DATES = [dt.date(2024, 2, 29), dt.date(2026, 12, 31), dt.date(2027, 1, 1), dt.date(2027, 3, 21), dt.date(2028, 2, 29), dt.date(2100, 3, 1)]
@@ -124,8 +124,8 @@ class Matches(ClockTest):
         self.put("day-20270102.json", scoreboard(("2027-01-02T15:00Z", "Nottm Forest", "Brighton"), ("2027-01-02T12:30Z", "A|B", "C", "pre", False)))
         self.put("day-20270120.json", scoreboard())
         self.sh("update_matches")
-        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true|in|0|0|0'|20261231|||0.0",
-                         f"{epoch('2027-01-02 12:30')}|AB|C|false|pre||||20270102|||", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true|pre||||20270102|||"])
+        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true|in|0|0|0'|20261231|||0.0|1:eng.1",
+                         f"{epoch('2027-01-02 12:30')}|AB|C|false|pre||||20270102||||1:eng.1", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true|pre||||20270102||||1:eng.1"])
         self.assertNotIn("20261220", self.get("urls"))
         self.assertIn("matches unchanged", self.sh("update_matches"))
 
@@ -164,18 +164,18 @@ class Matches(ClockTest):
 
     def test_live(self):        # kick-off to the final result, fetching only that day
         self.fixtures(("2026-12-31 06:00", "Leeds", "Everton"), ("2027-01-02 12:30", "A", "B"))
-        s = self.get(self.FILE).replace("Everton|true", "Everton|true|pre||||20261231"); self.put(self.FILE, s)
+        s = self.get(self.FILE).replace("Everton|true", "Everton|true|pre||||20261231||||1:eng.1"); self.put(self.FILE, s)
         go = lambda now="2026-12-31 06:30": self.sh('d=$(live_days); [ -n "$d" ] && update_live $d; next_matches 2', now).splitlines()
         self.assertEqual(self.sh("live_days", "2026-12-31 05:59"), "")            # not before the start
         self.put("day-20261231.json", scoreboard(self.PLAYING)); self.put("urls", "")
-        self.assertEqual(go(), ["Leeds 1 - 0 Everton|Live|28'|||", "A v B|Sat 2 Jan|12:30 PM"])
+        self.assertEqual(go(), ["Leeds 1 - 0 Everton|Live|28'||||eng.1", "A v B|Sat 2 Jan|12:30 PM"])
         self.assertEqual(self.get("urls").count("\n"), 1)
         c = self.draw("draw_matches"); self.assertIn("live.png", self.images(c)); self.assertIn("28'", self.texts(c))
-        self.assertEqual(self.sh("next_matches 1", "2026-12-31 06:40"), "Leeds 1 - 0 Everton|Now|score at 28'")   # no answer for 10 min
+        self.assertEqual(self.sh("next_matches 1", "2026-12-31 06:40"), "Leeds 1 - 0 Everton|Now|score at 28'||||eng.1")   # no answer for 10 min
         self.put("day-20261231.json", scoreboard((*self.PLAYING[:5], 1, 1, "45'+2'", "STATUS_HALFTIME")))
-        self.assertEqual(go("2026-12-31 06:50")[0], "Leeds 1 - 1 Everton|Live|Half time|||")
+        self.assertEqual(go("2026-12-31 06:50")[0], "Leeds 1 - 1 Everton|Live|Half time||||eng.1")
         self.put("day-20261231.json", scoreboard((*self.PLAYING[:3], "post", True, 2, 1, "90'+4'", "STATUS_FULL_TIME")))
-        self.assertEqual(go("2026-12-31 07:55")[0], "Leeds 2 - 1 Everton|Today|Full time")
+        self.assertEqual(go("2026-12-31 07:55")[0], "Leeds 2 - 1 Everton|Today|Full time||||eng.1")
         self.assertEqual(self.sh("live_days", "2026-12-31 07:56"), "")            # over: no more checks
         self.assertEqual(self.sh("next_matches 1", "2026-12-31 08:16"), "A v B|Sat 2 Jan|12:30 PM")
 
@@ -183,7 +183,7 @@ class Matches(ClockTest):
         self.put(self.FILE, f"{epoch('2026-12-31 05:00')}|A|B|true|post|3|0||20261231\n{epoch('2026-12-31 06:00')}|C|D|true|in|0|2|30'|20261231\n")
         self.put("tmp/tableclock/matches_ok", str(epoch(self.NOW))); old = self.get(self.FILE)
         self.assertEqual(self.sh("next_matches 9").splitlines(), ["C 0 - 2 D|Live|30'|||", "A 3 - 0 B|Today|Full time"])
-        self.assertEqual(self.sh("update_live 20261231 || echo failed"), "failed"); self.assertEqual(self.get(self.FILE), old)
+        self.assertEqual(self.sh("update_live 1:eng.1/20261231 || echo failed"), "failed"); self.assertEqual(self.get(self.FILE), old)
 
     def live(self, hs, as_, clock="43'", name="STATUS_FIRST_HALF", goals=(), poss="57.6"):
         self.put("day.json", scoreboard((*self.PLAYING[:5], hs, as_, clock, name, goals, poss)))
@@ -224,6 +224,52 @@ class Matches(ClockTest):
             o = shown(live); self.assertNotIn("Next", " ".join(o))
             for a, b in zip(o, o[1:]): self.assertNotEqual(a, b)
             for k in range(len(o) - 2): self.assertEqual(set(" ".join(o[k:k + 3]).split()), set(live))   # all seen within 3 minutes
+
+    TWO = 'MATCHES="uefa.champions eng.1"'
+
+    def test_two_leagues_fetch(self):       # the cup has stages instead of days: whole months
+        self.put("league.json", scoreboard(days=["2026-12-31"]))
+        self.put("day-20261231.json", scoreboard(("2026-12-31T20:00Z", "Arsenal", "Leeds")))
+        cup = json.loads(scoreboard()); cup["leagues"][0]["calendar"] = [{"label": "Cup", "entries": [{"label": "Final", "startDate": "2027-06-01T07:00Z"}]}]
+        self.put("uefa.champions-league.json", json.dumps(cup, separators=(",", ":")))
+        self.put("uefa.champions-day-202612.json", scoreboard(("2026-12-09T20:00Z", "Old", "Over", "post", True, 1, 0, "90'", "STATUS_FULL_TIME"), ("2026-12-31T20:00Z", "Porto", "Inter")))
+        self.put("uefa.champions-day-202701.json", scoreboard(("2027-01-01T01:00Z", "Night", "Game"), ("2027-01-19T20:00Z", "Lille", "Roma")))
+        self.sh("update_matches", config=self.TWO)
+        self.assertEqual([(l.split("|")[1], l.split("|")[8], l.split("|")[12]) for l in self.get(self.FILE).splitlines()],
+                         [("Porto", "20261231", "1:uefa.champions"), ("Arsenal", "20261231", "2:eng.1"), ("Night", "20261231", "1:uefa.champions"), ("Lille", "20270119", "1:uefa.champions")])
+        old = self.get(self.FILE); os.remove(self.p("uefa.champions-league.json"))      # one league fails: the other is still updated
+        self.put("day-20261231.json", scoreboard(("2026-12-31T20:30Z", "Arsenal", "Leeds")))
+        self.assertIn("bad", self.sh("update_matches || echo bad", config=self.TWO))
+        self.assertEqual([l for l in self.get(self.FILE).splitlines() if "champions" in l], [l for l in old.splitlines() if "champions" in l])
+        self.assertIn(str(epoch("2026-12-31 20:30")), self.get(self.FILE))
+
+    def test_months(self):
+        for now, want in (("2026-12-31 06:30", "202612 202701"), ("2027-04-01 01:00", "202703 202704"), ("2027-01-02 12:00", "202701 202702"), ("2027-02-10 12:00", "202702 202703")):
+            self.assertEqual(self.sh("echo $(match_months)", now), want)
+
+    def test_champions_league_first(self):
+        t = epoch("2026-12-31 06:00"); u, p = "1:uefa.champions", "2:eng.1"
+        row = lambda h, l: f"{t}|{h}|X|true|in|1|0|30'|20261231||||{l}\n"
+        def shown(cup, pl):
+            self.put(self.FILE, "".join(row(h, p) for h in pl) + "".join(row(h, u) for h in cup))
+            s = f'echo $(({t} + 3600)) > "$MATCHES_OK"; for m in 0 1 2 3 4 5; do FAKE_NOW=$(({t} + 1800 + m * 60)); echo $(next_matches 2 | cut -d" " -f1); done'
+            return self.sh(s, config=self.TWO).splitlines()
+        self.assertEqual(set(shown("a", "A")), {"a A"}); self.assertEqual(set(shown("ab", "AB")), {"a b"})
+        o = shown("a", "ABC"); self.assertTrue(all(x.startswith("a ") for x in o)); self.assertEqual({x[2] for x in o}, set("ABC"))
+        self.assertEqual({c for x in shown("abc", "AB") for c in x.split()}, set("abc"))
+
+    def test_logos_of_two_leagues(self):
+        fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos")
+        for n in os.listdir(src): os.symlink(os.path.join(src, n), os.path.join(fonts, n))
+        for n in ("eng.1", "uefa.champions"):
+            for v in ("", "-small", "-mini"): self.put(f"tmp/tableclock/fonts/logos/{n}{v}.png", "")
+        t = epoch("2026-12-31 20:00"); row = lambda h, l: f"{t}|{h}|X|true|pre||||20261231||||{l}\n"
+        logos = lambda c: [os.path.basename(x.file) for x in c if x.kind == "image" and "/logos/" in x.file]
+        self.put(self.FILE, row("A", "1:uefa.champions") + row("B", "2:eng.1"))
+        self.assertEqual(logos(self.draw(config=self.TWO)), ["uefa.champions-small.png", "eng.1-small.png"])
+        self.assertEqual(logos(self.draw("draw_view matches", config=self.TWO)), ["uefa.champions-mini.png", "eng.1-mini.png"])
+        self.put(self.FILE, row("A", "1:uefa.champions") + row("B", "1:uefa.champions"))
+        self.assertEqual(logos(self.draw(config=self.TWO)), ["uefa.champions.png"])
 
     def test_postponed_is_dropped(self):
         self.put("day.json", scoreboard((*self.PLAYING[:3], "post", True, 0, 0, "0'", "STATUS_POSTPONED")))
