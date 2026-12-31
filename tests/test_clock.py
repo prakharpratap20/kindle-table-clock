@@ -124,8 +124,8 @@ class Matches(ClockTest):
         self.put("day-20270102.json", scoreboard(("2027-01-02T15:00Z", "Nottm Forest", "Brighton"), ("2027-01-02T12:30Z", "A|B", "C", "pre", False)))
         self.put("day-20270120.json", scoreboard())
         self.sh("update_matches")
-        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true|in|0|0|0'|20261231",
-                         f"{epoch('2027-01-02 12:30')}|AB|C|false|pre||||20270102", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true|pre||||20270102"])
+        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true|in|0|0|0'|20261231|||0.0",
+                         f"{epoch('2027-01-02 12:30')}|AB|C|false|pre||||20270102|||", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true|pre||||20270102|||"])
         self.assertNotIn("20261220", self.get("urls"))
         self.assertIn("matches unchanged", self.sh("update_matches"))
 
@@ -168,12 +168,12 @@ class Matches(ClockTest):
         go = lambda now="2026-12-31 06:30": self.sh('d=$(live_days); [ -n "$d" ] && update_live $d; next_matches 2', now).splitlines()
         self.assertEqual(self.sh("live_days", "2026-12-31 05:59"), "")            # not before the start
         self.put("day-20261231.json", scoreboard(self.PLAYING)); self.put("urls", "")
-        self.assertEqual(go(), ["Leeds 1 - 0 Everton|Live|28'", "A v B|Sat 2 Jan|12:30 PM"])
+        self.assertEqual(go(), ["Leeds 1 - 0 Everton|Live|28'|||", "A v B|Sat 2 Jan|12:30 PM"])
         self.assertEqual(self.get("urls").count("\n"), 1)
         c = self.draw("draw_matches"); self.assertIn("live.png", self.images(c)); self.assertIn("28'", self.texts(c))
         self.assertEqual(self.sh("next_matches 1", "2026-12-31 06:40"), "Leeds 1 - 0 Everton|Now|score at 28'")   # no answer for 10 min
         self.put("day-20261231.json", scoreboard((*self.PLAYING[:5], 1, 1, "45'+2'", "STATUS_HALFTIME")))
-        self.assertEqual(go("2026-12-31 06:50")[0], "Leeds 1 - 1 Everton|Live|Half time")
+        self.assertEqual(go("2026-12-31 06:50")[0], "Leeds 1 - 1 Everton|Live|Half time|||")
         self.put("day-20261231.json", scoreboard((*self.PLAYING[:3], "post", True, 2, 1, "90'+4'", "STATUS_FULL_TIME")))
         self.assertEqual(go("2026-12-31 07:55")[0], "Leeds 2 - 1 Everton|Today|Full time")
         self.assertEqual(self.sh("live_days", "2026-12-31 07:56"), "")            # over: no more checks
@@ -182,8 +182,34 @@ class Matches(ClockTest):
     def test_live_comes_first_and_failures_keep_the_score(self):
         self.put(self.FILE, f"{epoch('2026-12-31 05:00')}|A|B|true|post|3|0||20261231\n{epoch('2026-12-31 06:00')}|C|D|true|in|0|2|30'|20261231\n")
         self.put("tmp/tableclock/matches_ok", str(epoch(self.NOW))); old = self.get(self.FILE)
-        self.assertEqual(self.sh("next_matches 9").splitlines(), ["C 0 - 2 D|Live|30'", "A 3 - 0 B|Today|Full time"])
+        self.assertEqual(self.sh("next_matches 9").splitlines(), ["C 0 - 2 D|Live|30'|||", "A 3 - 0 B|Today|Full time"])
         self.assertEqual(self.sh("update_live 20261231 || echo failed"), "failed"); self.assertEqual(self.get(self.FILE), old)
+
+    def live(self, hs, as_, clock="43'", name="STATUS_FIRST_HALF", goals=(), poss="57.6"):
+        self.put("day.json", scoreboard((*self.PLAYING[:5], hs, as_, clock, name, goals, poss)))
+        self.sh('parse_matches 20261231 < "$BOX/day.json" > "$MATCHFILE"; date +%s > "$MATCHES_OK"')
+        return self.sh("next_matches 1"), self.draw("draw_matches")
+
+    def test_scorers(self):     # the latest of each team, on its side of the minute
+        n, c = self.live(2, 1, goals=(("home", "A. Stach", "12'"), ("away", "João Pedro", "25'"), ("home", "D. Calvert-Lewin", "45'+2'")))
+        self.assertEqual(n, "Leeds 2 - 1 Everton|Live|43'|Calvert-Lewin 45+2'|João Pedro 25'|")
+        l, r, m = ([x for x in c if x.text and k in x.text][0] for k in ("Calvert", "Pedro", "43'")); b, = [x for x in c if x.kind == "image"]
+        self.assertGreaterEqual(l.left, 56); self.assertLessEqual(1448 - l.right, b.x)            # its box ends before the badge
+        self.assertGreater(r.left, m.left); self.assertLessEqual(1448 - r.right, 841)
+        n, c = self.live(0, 1, goals=(("away", "J. Hill", "80'", True),)); self.assertIn("|Live|43'||Hill og 80'|", n)
+        self.assertEqual(len([x for x in c if x.kind == "text"]), 3)
+
+    def test_long_scorer_is_shortened(self):
+        self.assertEqual(self.sh('W=1448; sw=177; ty=0; REG=x; txt() { echo "$2 $7"; }; draw_scorer 0 "Williams-Barnett 45+2\'"').split(" ", 1)[1], "W-Barnett 45+2'")
+
+    def test_possession_at_0_0(self):
+        n, c = self.live(0, 0); self.assertEqual(n, "Leeds 0 - 0 Everton|Live|43'|||58")
+        self.assertIn("58%", self.texts(c)); self.assertIn("42%", self.texts(c))
+        for clock, name in (("45'+2'", "STATUS_FIRST_HALF"), ("45'", "STATUS_HALFTIME")):
+            _, c = self.live(0, 0, clock, name); t = [x for x in c if x.text and "%" in x.text]
+            self.assertLessEqual(t[1].left + 76, 850); self.assertGreaterEqual(min(x.x for x in c if x.kind == "image"), 56)
+        self.assertIn("HT", self.texts(c))
+        _, c = self.live(0, 0, "1'", poss="0.0"); self.assertFalse([t for t in self.texts(c) if "%" in t])   # not known yet
 
     def test_postponed_is_dropped(self):
         self.put("day.json", scoreboard((*self.PLAYING[:3], "post", True, 0, 0, "0'", "STATUS_POSTPONED")))

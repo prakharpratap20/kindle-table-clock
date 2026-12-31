@@ -181,7 +181,7 @@ Set `MATCHES=eng.1` (Premier League; other leagues are listed in `config.sh`) to
 league's next two matches in the Kindle's time zone, from ESPN's public feed. The
 calendar then shows only this week; tap it for the whole month, or tap the matches for
 the next eight. During a match the score is checked every minute and shown with a LIVE
-badge and the minute; the result stays until 2 h 15 min after the start.
+badge, the minute and each team's latest scorer (possession at 0-0); the result stays until 2 h 15 min after the start.
 
 To show the league's logo beside the matches, run
 `tools/make_league_logo.py logo.png eng.1` on a PNG with a transparent background and

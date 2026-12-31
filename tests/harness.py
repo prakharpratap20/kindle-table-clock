@@ -53,14 +53,19 @@ def air(pm25=45, pm10=80, us=112):
                                   "pm2_5": [pm25] * 24 + [None], "pm10": [pm10] * 24 + [None]}}, separators=(",", ":"))
 
 
-def scoreboard(*matches, days=()):     # (utc start, home, away[, state[, time confirmed[, home score, away score, minute, status name]]])
+def scoreboard(*matches, days=()):     # (utc start, home, away[, state[, time confirmed[, home score, away score, minute, status name[, goals, possession]]]])
+    # goals: ("home"|"away", player, minute[, own goal])
     ev = []
     for i, m in enumerate(matches):
-        d, h, a, state, ok, hs, as_, clock, name = (*m, *("pre", True, 0, 0, "0'", "STATUS_X")[len(m) - 3:])
-        team = lambda side, n: {"id": "1", "uid": "s:600~t:1", "homeAway": side, "score": str(hs if side == "home" else as_), "team": {"displayName": n + " FC", "shortDisplayName": n}}
+        d, h, a, state, ok, hs, as_, clock, name, goals, poss = (*m, *("pre", True, 0, 0, "0'", "STATUS_X", (), "0.0")[len(m) - 3:])
+        team = lambda side, n: {"id": "1", "uid": "s:600~t:1", "homeAway": side, "score": str(hs if side == "home" else as_), "team": {"id": {"home": "11", "away": "22"}[side], "displayName": n + " FC", "shortDisplayName": n},
+                                 "statistics": [{"name": "possessionPct", "abbreviation": "PP", "displayValue": poss if side == "home" else "1"}]}
         ev.append({"id": str(i), "uid": f"s:600~l:700~e:{i}", "date": d, "name": f"{a} at {h}", "competitions": [
             {"id": str(i), "uid": f"s:600~l:700~e:{i}~c:{i}", "date": d, "timeValid": ok, "status": {"displayClock": clock, "type": {"name": name, "state": state, "completed": name == "STATUS_FULL_TIME"}},
-             "competitors": [team("home", h), team("away", a)]}]})
+             "competitors": [team("home", h), team("away", a)],
+             "details": [{"type": {"id": "94", "text": "Yellow Card"}, "clock": {"displayValue": "1'"}, "team": {"id": "11"}, "scoringPlay": False, "ownGoal": False, "athletesInvolved": [{"shortName": "Y. Card"}]}]
+                        + [{"type": {"id": "70", "text": "Goal"}, "clock": {"value": 1.0, "displayValue": g[2]}, "team": {"id": {"home": "11", "away": "22"}[g[0]]},
+                            "scoringPlay": True, "ownGoal": len(g) > 3, "athletesInvolved": [{"shortName": g[1], "team": {"id": "9"}}]} for g in goals]}]})
     return json.dumps({"leagues": [{"id": "700", "uid": "s:600~l:700", "calendar": [f"{d}T08:00Z" for d in days]}], "events": ev},
                       separators=(",", ":"), ensure_ascii=False)
 
