@@ -15,7 +15,7 @@ MATCHES=off                              # a football league (eng.1 = Premier Le
 SYNC_HOST=""                             # computer to fetch updates from (ip:port), or empty; searched for if it moves
 SYNC_KEY=""                              # shared secret that signs those updates
 SYNC_EVERY=60                            # seconds between update checks
-MATCHES_EVERY=21600                      # seconds between fixture list checks
+MATCHES_EVERY=21600                      # seconds between fixture list checks (every minute during a match)
 WEATHER_EVERY=900                        # seconds between weather checks
 FLASH_EVERY=30                           # full flashing refresh every N minutes
 VIEW_TIMEOUT=45                          # seconds a full-screen view stays (not the big clock: it stays until tapped)
@@ -40,7 +40,10 @@ CDFILE=${CDFILE:-$SRC/countdown}         # the day the countdown ends (YYYY-MM-D
 CDMONTH=/tmp/tableclock.cdmonth          # what the countdown picker shows: "YYYY" (months) or "YYYY M" (days)
 WEATHER=$DIR/weather
 DRAWN=$DIR/drawn
-MATCHFILE=$DIR/matches                   # upcoming matches: "epoch|home|away|time confirmed (true|false)"
+# Matches: "epoch|home|away|time confirmed (true|false)|state (pre|in|post)|home score|away score|minute or HT|feed day"
+MATCHFILE=$DIR/matches
+MATCHES_OK=$DIR/matches_ok                 # when they were last fetched
+MDRAWN=$DIR/matches_drawn
 WEATHER_OK=$DIR/weather_ok               # time (epoch) of the last weather fetch that worked
 HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
 WIFIOFF=$SRC/wifi_off                    # exists while wifi_reconnect has Wi-Fi turned off
@@ -83,7 +86,7 @@ layout() {
   # With matches on, only this week is shown (always at the 4-row size), then two matches below a line level with the cards'.
   if [ "$MATCHES" != off ]; then
     ROWS=4; CNPX=74; TODAY=90; CDOW=512; CROW=574; CRH=90; MLINE=$(( MG + 2 * KH )); MRH=158
-    LOGO=$DIR/fonts/logos/$MATCHES.png; LOGOW=150; LOGOH=240   # optional, left of the matches
+    LOGO=$DIR/fonts/logos/$MATCHES.png; LOGOW=150; LOGOH=240; LIVEW=92   # optional, left of the matches
   fi
 }
 
@@ -206,17 +209,33 @@ match_days() { # scoreboard JSON on stdin -> the league's match days from today 
   sed -n 's/.*"calendar":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' '\n' |
     awk -v now="$(date +%s)" "$UTC_EPOCH"' /^20/ { if (ep($0) + 93600 > now) print substr($0, 1, 4) substr($0, 6, 2) substr($0, 9, 2) }'
 }
-parse_matches() { # scoreboard JSON on stdin -> MATCHFILE lines for matches that aren't over
-  awk "$UTC_EPOCH"'
+parse_matches() { # parse_matches DAY, scoreboard JSON on stdin -> MATCHFILE lines; finished ones only for a while
+  awk -v day="$1" -v now="$(date +%s)" "$UTC_EPOCH"'
     function after(s, k,  i) { i = index(s, k); if (!i) return ""; s = substr(s, i + length(k)); return s }
     function val(s, k) { s = after(s, k); return substr(s, 1, index(s, "\"") - 1) }
-    function team(s, side) { return val(after(s, "\"homeAway\":\"" side "\""), "\"shortDisplayName\":\"") }
+    function side(s, w) { return after(s, "\"homeAway\":\"" w "\"") }
     { n = split($0, e, /"uid":"s:[0-9]+~l:[0-9]+~e:/)
       for (i = 2; i <= n; i++) if (e[i] ~ /^[0-9]+~c:/) {      # one match
-        h = team(e[i], "home"); a = team(e[i], "away"); d = val(e[i], "\"date\":\"")
+        h = val(side(e[i], "home"), "\"shortDisplayName\":\""); a = val(side(e[i], "away"), "\"shortDisplayName\":\"")
+        d = val(e[i], "\"date\":\""); st = val(e[i], "\"state\":\"")
         gsub(/[|\\]/, "", h); gsub(/[|\\]/, "", a)
-        if (h == "" || a == "" || d == "" || val(e[i], "\"state\":\"") == "post") continue
-        printf "%d|%s|%s|%s\n", ep(d), h, a, (index(e[i], "\"timeValid\":false") ? "false" : "true") } }'
+        if (h == "" || a == "" || d == "") continue
+        # over: keep the result until 2 h 15 min after the start; postponed ones are not "completed"
+        if (st == "post" && (ep(d) + 8100 < now || !index(e[i], "\"completed\":true"))) continue
+        hs = as = c = ""
+        if (st == "in" || st == "post") {
+          hs = val(side(e[i], "home"), "\"score\":\""); as = val(side(e[i], "away"), "\"score\":\"")
+          gsub(/[^0-9]/, "", hs); gsub(/[^0-9]/, "", as)
+          c = val(e[i], "\"displayClock\":\""); gsub(/[^0-9+\047]/, "", c)
+          if (index(e[i], "\"STATUS_HALFTIME\"")) c = "HT"
+        }
+        printf "%d|%s|%s|%s|%s|%s|%s|%s|%s\n", ep(d), h, a, (index(e[i], "\"timeValid\":false") ? "false" : "true"), st, hs, as, c, day } }'
+}
+save_matches() { # MATCHFILE.tmp -> MATCHFILE, if it differs
+  date +%s > "$MATCHES_OK"
+  sort -t'|' -k1,1n "$MATCHFILE.tmp" > "$MATCHFILE.new" && rm -f "$MATCHFILE.tmp"
+  if cmp -s "$MATCHFILE.new" "$MATCHFILE"; then rm -f "$MATCHFILE.new"; return 1; fi
+  mv "$MATCHFILE.new" "$MATCHFILE"
 }
 update_matches() {
   url="http://site.api.espn.com/apis/site/v2/sports/soccer/$MATCHES/scoreboard"
@@ -226,16 +245,38 @@ update_matches() {
   for d in $(echo "$j" | match_days | head -n 5); do
     j=$(fetch "$url?dates=$d" 2>/dev/null)
     case "$j" in *'"events":['*) ;; *) log "matches: fetch failed for $d"; return 1;; esac
-    echo "$j" | parse_matches >> "$MATCHFILE.tmp"
-    [ "$(wc -l < "$MATCHFILE.tmp")" -ge 12 ] && break
+    echo "$j" | parse_matches "$d" >> "$MATCHFILE.tmp"
+    [ "$(grep -vc '|post|' "$MATCHFILE.tmp")" -ge 12 ] && break
   done
-  sort -t'|' -k1,1n "$MATCHFILE.tmp" > "$MATCHFILE.new" && rm -f "$MATCHFILE.tmp"
-  if cmp -s "$MATCHFILE.new" "$MATCHFILE"; then rm -f "$MATCHFILE.new"; log "matches unchanged"
-  else mv "$MATCHFILE.new" "$MATCHFILE"; log "matches: $(wc -l < "$MATCHFILE" | tr -d ' ') upcoming (changed)"; fi
+  if save_matches; then log "matches: $(wc -l < "$MATCHFILE" | tr -d ' ') upcoming (changed)"
+  else log "matches unchanged"; fi
+}
+live_days() { # the feed days of matches that have started and aren't over
+  awk -F'|' -v now="$(date +%s)" '$9 != "" && $5 != "post" && $1 <= now && now < $1 + 10800 && !s[$9]++ { print $9 }' "$MATCHFILE" 2>/dev/null
+}
+update_live() { # update_live DAY...: fetch only those days again, for the scores
+  for d; do
+    j=$(fetch "http://site.api.espn.com/apis/site/v2/sports/soccer/$MATCHES/scoreboard?dates=$d" 2>/dev/null)
+    case "$j" in *'"events":['*) ;; *) return 1;; esac
+    { awk -F'|' -v d="$d" '$9 != d' "$MATCHFILE"; echo "$j" | parse_matches "$d"; } > "$MATCHFILE.tmp" || return 1
+    save_matches
+  done
+  return 0
 }
 matches_loop() {
+  due=0; bad=0
   while [ ! -f "$STOP" ]; do
-    if update_matches; then sleep "$MATCHES_EVERY"; else sleep 600; fi
+    now=$(date +%s)
+    if [ "$now" -ge "$due" ]; then
+      if update_matches; then due=$((now + MATCHES_EVERY)); else due=$((now + 600)); fi
+    else
+      days=$(live_days)
+      if [ -n "$days" ]; then
+        if update_live $days; then bad=0
+        else [ $bad = 0 ] && log "matches: live scores failed"; bad=1; fi
+      fi
+    fi
+    sleep 60
   done
 }
 local_time() { # local_time EPOCH -> "YYYY M D HHMM" in the clock's time zone
@@ -250,13 +291,28 @@ local_time() { # local_time EPOCH -> "YYYY M D HHMM" in the clock's time zone
   fi
   echo "$1 $(num "$2") $(num "$3") $4"
 }
-next_matches() { # next_matches N -> up to N lines "Home v Away|Tomorrow|1:30 AM"; one being played counts
+# next_matches N -> up to N lines "Home v Away|Tomorrow|1:30 AM": first those being played
+# ("Home 1 - 0 Away|Live|67'"), then those just finished, then the next ones
+next_matches() {
   now=$(date +%s); tj=$(jdn "$(date +%Y)" "$(num "$(date +%m)")" "$(num "$(date +%d)")")
-  awk -F'|' -v now="$now" -v n="$1" '$1 + 6900 > now && k++ < n' "$MATCHFILE" 2>/dev/null |
-  while IFS='|' read -r e h a ok; do
+  ok=$(cat "$MATCHES_OK" 2>/dev/null); [ $(( now - ${ok:-0} )) -gt 300 ] && old=1 || old=0    # is the score out of date?
+  awk -F'|' -v now="$now" -v n="$1" '
+    $5 == "in" { if ($1 + 10800 > now) a[++i] = $0; next }
+    $5 == "post" { if ($1 + 8100 > now) b[++j] = $0; next }
+    $1 + 6900 > now { c[++k] = $0 }
+    END { for (x = 1; x <= i && n > 0; x++) { print a[x]; n-- }
+          for (x = 1; x <= j && n > 0; x++) { print b[x]; n-- }
+          for (x = 1; x <= k && n > 0; x++) { print c[x]; n-- } }' "$MATCHFILE" 2>/dev/null |
+  while IFS='|' read -r e h a ok st hs as c day; do
+    if [ "$st" = in ]; then
+      [ "$c" = HT ] && c="Half time"
+      if [ $old = 1 ]; then echo "$h $hs - $as $a|Now|score at $(echo "$c" | tr H h)"; else echo "$h $hs - $as $a|Live|$c"; fi
+      continue
+    fi
     set -- $(local_time "$e"); in=$(( $(jdn "$1" "$2" "$3") - tj ))
     case $in in 0) w=Today;; 1) w=Tomorrow;;
       *) w="$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$1" "$2" "$3") + 1 ))) $3 $(echo "$MONS" | cut -d' ' -f"$2")";; esac
+    [ "$st" = post ] && { echo "$h $hs - $as $a|$w|Full time"; continue; }
     t=$(hm "$4"); [ "$ok" = false ] && t="time to be confirmed"
     [ "$e" -le "$now" ] && { w=Now; t="started $t"; }
     echo "$h v $a|$w|$t"
@@ -478,7 +534,7 @@ draw_week() { # the row of dates of this week; it can reach into the month befor
 }
 draw_matches() { # the next two matches, under the week, beside the league's logo if there is one
   box "$MLINE" "$MG" $(( LW - 2 * MG )) 3 BLACK
-  MSHOWN=$(next_matches 2)
+  touch "$MDRAWN"; MSHOWN=$(next_matches 2)
   if [ -z "$MSHOWN" ]; then
     [ -f "$MATCHFILE" ] && t="No matches scheduled" || t="Matches need Wi-Fi"
     txt "$MED" 56 $(( MLINE + MRH - 28 )) "$TL" $(( W - TR )) c "$t"; return
@@ -488,9 +544,16 @@ draw_matches() { # the next two matches, under the week, beside the league's log
   mr=$(( W - LW + MG )); mw=$(( W - ml - mr ))       # the matches are centred in what is left
   echo "$MSHOWN" | while IFS='|' read -r who day at; do
     txt "$SEMI" "$(fitpx MED 66 "$mw" "$who")" "$y" "$ml" "$mr" c "$who"
-    txt "$REG" 50 $(( y + 72 )) "$ml" "$mr" c "$day  ·  $at"
+    if [ "$day" = Live ]; then      # badge and minute, centred together
+      x=$(( ml + (mw - LIVEW - 16 - $(textw REG 50 "$at")) / 2 ))
+      img "$DIR/fonts/live.png" "$x" $(( y + 78 )); txt "$REG" 50 $(( y + 72 )) $(( x + LIVEW + 16 )) 0 l "$at"
+    else txt "$REG" 50 $(( y + 72 )) "$ml" "$mr" c "$day  ·  $at"; fi
     y=$(( y + MRH ))
   done
+}
+redraw_matches() { # only that section, so a score doesn't redraw the whole screen
+  box "$MLINE" 0 "$LW" $(( H - MLINE )) WHITE
+  draw_matches; refresh "$MLINE" 0 "$LW" $(( H - MLINE ))
 }
 
 # ---- Text widths (the Kindle can't measure text, so: advance widths per 1000 px) ----
@@ -823,11 +886,11 @@ view_calendar() {
   done
 }
 
-matches_changed() { # is what draw_matches last showed out of date? (a match started or ended)
-  [ "$MATCHES" != off ] && { [ "$MATCHFILE" -nt "$DRAWN" ] || [ "$(next_matches 2)" != "$MSHOWN" ]; }
+matches_changed() { # is what draw_matches last showed out of date? (a new score, or a match started or ended)
+  [ "$MATCHES" != off ] && { [ "$MATCHFILE" -nt "$MDRAWN" ] || [ "$(next_matches 2)" != "$MSHOWN" ]; }
 }
 view_matches() { # the next 8 matches: day, time, teams
-  view_title "Upcoming matches"
+  view_title "Matches"
   next_matches 8 > /tmp/tableclock.next; y=150; last=""
   while IFS='|' read -r who day at; do
     [ "$at" = "time to be confirmed" ] && at="time TBC"
@@ -1158,13 +1221,16 @@ while [ ! -f "$STOP" ]; do
       [ "$VIEW" = time ] && { draw_view time; refresh; }
     elif [ "$(date +%d)" != "$lastday" ] || [ $((n % FLASH_EVERY)) -eq 0 ]; then
       lastday=$(date +%d); draw_all; refresh flash
-    elif [ "$WEATHER" -nt "$DRAWN" ] || [ "$(stale)" != "$STALE" ] || matches_changed; then
+    elif [ "$WEATHER" -nt "$DRAWN" ] || [ "$(stale)" != "$STALE" ]; then
       draw_all; refresh
     else
       draw_time; refresh_time
+      matches_changed && redraw_matches
     fi
-  elif [ "$VIEW" = main ] && { [ "$WEATHER" -nt "$DRAWN" ] || [ "$MATCHFILE" -nt "$DRAWN" ]; }; then
+  elif [ "$VIEW" = main ] && [ "$WEATHER" -nt "$DRAWN" ]; then
     draw_all; refresh
+  elif [ "$VIEW" = main ] && [ "$MATCHES" != off ] && [ "$MATCHFILE" -nt "$MDRAWN" ]; then
+    redraw_matches
   fi
   # In a view, look for taps 5 times a second (busybox usleep); otherwise once a second.
   if [ "$VIEW" != main ]; then usleep 200000 2>/dev/null || sleep 1; else sleep 1; fi

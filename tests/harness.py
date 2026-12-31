@@ -53,13 +53,13 @@ def air(pm25=45, pm10=80, us=112):
                                   "pm2_5": [pm25] * 24 + [None], "pm10": [pm10] * 24 + [None]}}, separators=(",", ":"))
 
 
-def scoreboard(*matches, days=()):     # (utc start, home, away[, state[, time confirmed]])
+def scoreboard(*matches, days=()):     # (utc start, home, away[, state[, time confirmed[, home score, away score, minute, status name]]])
     ev = []
     for i, m in enumerate(matches):
-        d, h, a, state, ok = (*m, "pre", True)[:5] if len(m) == 3 else (*m, True)[:5]
-        team = lambda side, n: {"id": "1", "uid": "s:600~t:1", "homeAway": side, "team": {"displayName": n + " FC", "shortDisplayName": n}}
+        d, h, a, state, ok, hs, as_, clock, name = (*m, *("pre", True, 0, 0, "0'", "STATUS_X")[len(m) - 3:])
+        team = lambda side, n: {"id": "1", "uid": "s:600~t:1", "homeAway": side, "score": str(hs if side == "home" else as_), "team": {"displayName": n + " FC", "shortDisplayName": n}}
         ev.append({"id": str(i), "uid": f"s:600~l:700~e:{i}", "date": d, "name": f"{a} at {h}", "competitions": [
-            {"id": str(i), "uid": f"s:600~l:700~e:{i}~c:{i}", "date": d, "timeValid": ok, "status": {"type": {"state": state}},
+            {"id": str(i), "uid": f"s:600~l:700~e:{i}~c:{i}", "date": d, "timeValid": ok, "status": {"displayClock": clock, "type": {"name": name, "state": state, "completed": name == "STATUS_FULL_TIME"}},
              "competitors": [team("home", h), team("away", a)]}]})
     return json.dumps({"leagues": [{"id": "700", "uid": "s:600~l:700", "calendar": [f"{d}T08:00Z" for d in days]}], "events": ev},
                       separators=(",", ":"), ensure_ascii=False)

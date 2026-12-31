@@ -124,8 +124,8 @@ class Matches(ClockTest):
         self.put("day-20270102.json", scoreboard(("2027-01-02T15:00Z", "Nottm Forest", "Brighton"), ("2027-01-02T12:30Z", "A|B", "C", "pre", False)))
         self.put("day-20270120.json", scoreboard())
         self.sh("update_matches")
-        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true",
-                         f"{epoch('2027-01-02 12:30')}|AB|C|false", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true"])
+        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true|in|0|0|0'|20261231",
+                         f"{epoch('2027-01-02 12:30')}|AB|C|false|pre||||20270102", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true|pre||||20270102"])
         self.assertNotIn("20261220", self.get("urls"))
         self.assertIn("matches unchanged", self.sh("update_matches"))
 
@@ -160,6 +160,35 @@ class Matches(ClockTest):
         t = self.texts(self.draw("draw_view matches")); self.assertIn("Arsenal v Ipswich", t)
         self.assertEqual(t.count("Sat 2 Jan"), 1)
 
+    PLAYING = ("2026-12-31T06:00Z", "Leeds", "Everton", "in", True, 1, 0, "28'", "STATUS_FIRST_HALF")
+
+    def test_live(self):        # kick-off to the final result, fetching only that day
+        self.fixtures(("2026-12-31 06:00", "Leeds", "Everton"), ("2027-01-02 12:30", "A", "B"))
+        s = self.get(self.FILE).replace("Everton|true", "Everton|true|pre||||20261231"); self.put(self.FILE, s)
+        go = lambda now="2026-12-31 06:30": self.sh('d=$(live_days); [ -n "$d" ] && update_live $d; next_matches 2', now).splitlines()
+        self.assertEqual(self.sh("live_days", "2026-12-31 05:59"), "")            # not before the start
+        self.put("day-20261231.json", scoreboard(self.PLAYING)); self.put("urls", "")
+        self.assertEqual(go(), ["Leeds 1 - 0 Everton|Live|28'", "A v B|Sat 2 Jan|12:30 PM"])
+        self.assertEqual(self.get("urls").count("\n"), 1)
+        c = self.draw("draw_matches"); self.assertIn("live.png", self.images(c)); self.assertIn("28'", self.texts(c))
+        self.assertEqual(self.sh("next_matches 1", "2026-12-31 06:40"), "Leeds 1 - 0 Everton|Now|score at 28'")   # no answer for 10 min
+        self.put("day-20261231.json", scoreboard((*self.PLAYING[:5], 1, 1, "45'+2'", "STATUS_HALFTIME")))
+        self.assertEqual(go("2026-12-31 06:50")[0], "Leeds 1 - 1 Everton|Live|Half time")
+        self.put("day-20261231.json", scoreboard((*self.PLAYING[:3], "post", True, 2, 1, "90'+4'", "STATUS_FULL_TIME")))
+        self.assertEqual(go("2026-12-31 07:55")[0], "Leeds 2 - 1 Everton|Today|Full time")
+        self.assertEqual(self.sh("live_days", "2026-12-31 07:56"), "")            # over: no more checks
+        self.assertEqual(self.sh("next_matches 1", "2026-12-31 08:16"), "A v B|Sat 2 Jan|12:30 PM")
+
+    def test_live_comes_first_and_failures_keep_the_score(self):
+        self.put(self.FILE, f"{epoch('2026-12-31 05:00')}|A|B|true|post|3|0||20261231\n{epoch('2026-12-31 06:00')}|C|D|true|in|0|2|30'|20261231\n")
+        self.put("tmp/tableclock/matches_ok", str(epoch(self.NOW))); old = self.get(self.FILE)
+        self.assertEqual(self.sh("next_matches 9").splitlines(), ["C 0 - 2 D|Live|30'", "A 3 - 0 B|Today|Full time"])
+        self.assertEqual(self.sh("update_live 20261231 || echo failed"), "failed"); self.assertEqual(self.get(self.FILE), old)
+
+    def test_postponed_is_dropped(self):
+        self.put("day.json", scoreboard((*self.PLAYING[:3], "post", True, 0, 0, "0'", "STATUS_POSTPONED")))
+        self.assertEqual(self.sh('parse_matches 20261231 < "$BOX/day.json"'), "")
+
     def test_logo(self):
         self.fixtures(("2027-01-01 20:00", "Nottm Forest", "Crystal Palace"), ("2027-01-02 12:30", "Leeds", "Everton"))
         logos = lambda c: [x for x in c if x.kind == "image" and "/logos/" in x.file]
@@ -179,7 +208,7 @@ class Matches(ClockTest):
 
     def test_redraw_when_a_match_ends(self):
         self.fixtures(("2026-12-31 05:00", "Leeds", "Everton"), ("2027-01-01 20:00", "A", "B"))
-        s = 'touch "$DRAWN"; MSHOWN=$(next_matches 2); matches_changed && echo yes || echo no; FAKE_NOW=$((FAKE_NOW + 1800)); matches_changed && echo yes || echo no'
+        s = 'touch "$MDRAWN"; MSHOWN=$(next_matches 2); matches_changed && echo yes || echo no; FAKE_NOW=$((FAKE_NOW + 1800)); matches_changed && echo yes || echo no'
         self.assertEqual(self.sh(s), "no\nyes")
 
     def test_tap(self):
