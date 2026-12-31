@@ -1226,7 +1226,6 @@ match_preview() { # match_preview LEAGUE
   txt "$SEMI" 50 226 "$VW_M" 780 c "$(league_name "$1")"; y=312
   { awk -F'|' -v h="$hi" -v a="$ai" 'function nth(n) { return n ((n % 100 > 10 && n % 100 < 14) ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th") }
       $2 == h { p = $1; q = $6; g = $5 } $2 == a { P = $1; Q = $6; G = $5 }
-      { sub(/−/, "-", g); sub(/−/, "-", G) }
       END { if (p && P) { print "S|Place|" nth(p) "|" nth(P); print "S|Points|" q "|" Q; print "S|Goal difference|" g "|" G } }' "$TABLES-$1" 2>/dev/null
     grep '^S|' "$pg"; } > /tmp/tableclock.next
   while IFS='|' read -r _ lb a b; do
@@ -1573,7 +1572,7 @@ echo "$ROT" > /sys/class/graphics/fb0/rotate 2>/dev/null || log "could not set r
 log "rotation $ROT (fb=$(cat /sys/class/graphics/fb0/rotate 2>/dev/null))"
 sleep 2   # give the first weather fetch a moment
 draw_all; refresh flash
-lastmin=$(date +%H%M); lastday=$(date +%d); n=0
+lastmin=$(date +%H%M); lastday=$(date +%d); MINS=0   # not a short name: the views use those, and a word in here would stop the clock
 while [ ! -f "$STOP" ]; do
   if [ -f "$RESTART" ]; then   # an update arrived: start the new version, keep the UI stopped
     rm -f "$RESTART"; log "restarting with the update"
@@ -1599,7 +1598,7 @@ while [ ! -f "$STOP" ]; do
       update_match "$MID" &
     fi
     x=""; [ -f "$MPAGE-$MID" ] && read -r x < "$MPAGE-$MID"
-    [ "$x" = "$MPT" ] || { draw_view "$VIEW"; refresh; };;
+    [ "$x" = "$MPT" ] || { t0=$now; draw_view "$VIEW"; refresh; log "match page updated ($(( $(date +%s) - t0 )) s)"; };;
   esac
   # Views go back by themselves after VIEW_TIMEOUT; the big clock stays until tapped.
   if [ "$VIEW" != main ] && [ "$VIEW" != time ] && [ $(( $(date +%s) - VIEWAT )) -ge "$VIEW_TIMEOUT" ]; then
@@ -1607,7 +1606,7 @@ while [ ! -f "$STOP" ]; do
   fi
   now=$(date +%H%M)
   if [ "$now" != "$lastmin" ]; then
-    lastmin=$now; n=$((n + 1))
+    lastmin=$now; MINS=$((MINS + 1))
     date +%s > /tmp/tableclock.alive.$$ && mv /tmp/tableclock.alive.$$ /tmp/tableclock.alive
     for p in $PIDS; do   # a helper (touch, power, weather, sync) died: let the watchdog restart us
       kill -0 "$p" 2>/dev/null || { log "helper $p died; exiting for the watchdog"
@@ -1615,7 +1614,7 @@ while [ ! -f "$STOP" ]; do
     done
     if [ "$VIEW" != main ]; then
       [ "$VIEW" = time ] && { draw_view time; refresh; }
-    elif [ "$(date +%d)" != "$lastday" ] || [ $((n % FLASH_EVERY)) -eq 0 ]; then
+    elif [ "$(date +%d)" != "$lastday" ] || [ $((MINS % FLASH_EVERY)) -eq 0 ]; then
       lastday=$(date +%d); draw_all; refresh flash
     elif [ "$WEATHER" -nt "$DRAWN" ] || [ "$(stale)" != "$STALE" ]; then
       draw_all; refresh

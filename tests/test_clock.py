@@ -1,6 +1,6 @@
 """Time, calendar, holidays, weather, air quality, countdown, views and touch."""
 import json, calendar, datetime as dt, glob, os, struct, subprocess, unittest
-from harness import CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast, scoreboard, standings, summary
+from harness import Call, CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast, scoreboard, standings, summary
 
 DATES = [dt.date(2024, 2, 29), dt.date(2026, 12, 31), dt.date(2027, 1, 1), dt.date(2027, 3, 21), dt.date(2028, 2, 29), dt.date(2100, 3, 1)]
 WMO = [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]
@@ -336,6 +336,17 @@ class Matches(ClockTest):
     def live_page(self, page):
         self.put(self.FILE, f"{epoch('2026-12-31 05:20')}|Leeds|Atlético|true|in|2|1|60'|20261231||||1:eng.1|11|22|77\n")
         self.put("summary-77.json", page); self.sh('date +%s > "$MATCHES_OK"; update_match 77'); return self.draw("draw_view match:77")
+
+    def test_main_loop_survives_every_view(self):     # a view that reuses a variable of the main loop can stop the clock
+        self.live_page(summary(events=[(11, "goal", "A B", "7'")])); os.remove(self.p("tmp/tableclock/match-77"))
+        src = self.moved(f"{CLOCK}/bin/clock.sh"); self.put("loop.sh", src[src.index('\nwhile [ ! -f "$STOP" ]; do') + 1:src.index("\ncleanup\n", src.index('\nwhile [ ! -f "$STOP" ]; do'))])
+        start = src[src.index("\nlastmin=$(date") + 1:].split("\n")[0]
+        self.stub("usleep", 'k=$(cat "$BOX/k" 2>/dev/null); k=$((k + 1)); echo $k > "$BOX/k"; [ $k -ge 8 ] && touch "$BOX/tmp/tableclock.stop"; /bin/sleep 0.1')
+        for v in ("match:77", "match:78", "league:eng.1", "matches", "calendar", "weather", "time"):
+            self.put("k", "0"); self.put("calls", "")
+            out = self.sh(f'STOP=$BOX/tmp/tableclock.stop; rm -f "$STOP"; layout; VIEW=main; PIDS=; {start}\nlastmin=x; echo {v} > "$VIEWFLAG"; . "$BOX/loop.sh"; wait; echo alive $((MINS))', "2026-12-31 06:31")
+            self.assertTrue(out.endswith("alive 1"), (v, out, self.err)); self.assertEqual(self.err, "", v)
+            if v == "match:77": self.assertIn("match page updated", out); self.assertIn("A B 7'", self.texts([Call(l.split("\037")[:-1]) for l in self.get("calls").splitlines()]))
 
     def test_match_page_without_data(self):
         self.live_page(summary()); page = "tmp/tableclock/match-77"; old = self.get(page); self.assertTrue(old)
