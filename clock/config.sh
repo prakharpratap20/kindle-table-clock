@@ -26,7 +26,7 @@ MIDDLE_CARD=aqi
 # Football: the next two matches of a league, under the calendar, which then shows only
 # this week (tap it for the month). eng.1 = Premier League, esp.1 = La Liga,
 # ita.1 = Serie A, ger.1 = Bundesliga, ind.1 = Indian Super League,
-# uefa.champions = Champions League; or off. Several are fine, most important first:
+# uefa.champions = Champions League, fifa.world = World Cup; or off. Several are fine, most important first:
 # MATCHES="uefa.champions eng.1" shows Champions League matches first when both are on.
 MATCHES=off
 
