@@ -191,7 +191,8 @@ Champions League matches come first when both are on, or start, at the same time
 To show the league's logo beside the matches, run
 `tools/make_league_logo.py logo.png eng.1` on a PNG with a transparent background and
 publish (see below). Logos are trademarks, so none are included; yours stays in
-`device/logos/`, outside git.
+`device/logos/`, outside git. `tools/make_team_logos.py eng.1` does the same for the crests
+of a league's teams, shown on either side of a match.
 
 ## Updating over Wi-Fi (optional)
 

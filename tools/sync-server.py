@@ -37,10 +37,11 @@ def files():
     once = os.path.join(DEVICE, "once.sh")  # optional one-off script, run once by the Kindle
     if os.path.exists(once):
         out.append(("once.sh", once))
-    logos = os.path.join(DEVICE, "logos")   # optional, from tools/make_league_logo.py
-    if os.path.isdir(logos):
-        out += [(f"fonts/logos/{n}", os.path.join(logos, n)) for n in sorted(os.listdir(logos))
-                if n.endswith(".png") and not n.startswith("._")]
+    logos = os.path.join(DEVICE, "logos")   # optional, from tools/make_league_logo.py and make_team_logos.py
+    for d, dirs, names in os.walk(logos):
+        dirs.sort()
+        out += [("fonts/logos/" + os.path.relpath(os.path.join(d, n), logos), os.path.join(d, n))
+                for n in sorted(names) if n.endswith(".png") and not n.startswith("._")]
     for d, dirs, names in os.walk(CLOCK):
         dirs[:] = sorted(x for x in dirs if x != "__pycache__")
         for n in sorted(names):

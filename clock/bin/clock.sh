@@ -41,7 +41,7 @@ CDMONTH=/tmp/tableclock.cdmonth          # what the countdown picker shows: "YYY
 WEATHER=$DIR/weather
 DRAWN=$DIR/drawn
 # Matches: "epoch|home|away|time confirmed (true|false)|state (pre|in|post)|home score|away score|minute or HT|feed day|
-# home's latest scorer|away's|home possession %|league"
+# home's latest scorer|away's|home possession %|league|home team id|away team id"
 # (league = its place in MATCHES and its name, 1:eng.1)
 MATCHFILE=$DIR/matches
 MATCHES_OK=$DIR/matches_ok                 # when they were last fetched
@@ -88,7 +88,7 @@ layout() {
   # With matches on, only this week is shown (always at the 4-row size), then two matches below a line level with the cards'.
   if [ "$MATCHES" != off ]; then
     ROWS=4; CNPX=74; TODAY=90; CDOW=512; CROW=574; CRH=90; MLINE=$(( MG + 2 * KH )); MRH=158
-    LOGOS=$DIR/fonts/logos; LOGOW=150; LOGOH=240; LIVEW=92   # logos are optional, left of the matches
+    LOGOS=$DIR/fonts/logos; LOGOW=150; LOGOH=240; LIVEW=92; CREST=52   # logos are optional, left of the matches
   fi
 }
 
@@ -239,6 +239,8 @@ parse_matches() { # parse_matches DAY|MONTH LEAGUE, scoreboard JSON on stdin -> 
         if (h == "" || a == "" || d == "") continue
         # over: keep the result until 2 h 15 min after the start; postponed ones are not "completed"
         if (st == "post" && (ep(d) + 8100 < now || !index(e[i], "\"completed\":true"))) continue
+        hid = val(after(side(e[i], "home"), "\"team\":{"), "\"id\":\""); aid = val(after(side(e[i], "away"), "\"team\":{"), "\"id\":\"")
+        gsub(/[^0-9]/, "", hid); gsub(/[^0-9]/, "", aid)
         hs = as = c = ps = ""; split("", sc); day = (length(ask) == 6) ? feedday(d) : ask
         if (st == "in" || st == "post") {
           hs = val(side(e[i], "home"), "\"score\":\""); as = val(side(e[i], "away"), "\"score\":\"")
@@ -247,7 +249,6 @@ parse_matches() { # parse_matches DAY|MONTH LEAGUE, scoreboard JSON on stdin -> 
           if (index(e[i], "\"STATUS_HALFTIME\"")) c = "HT"
           ps = val(after(side(e[i], "home"), "\"name\":\"possessionPct\""), "\"displayValue\":\""); gsub(/[^0-9.]/, "", ps)
           # goals in order, each under the team it counts for (own goals too): the last one of each team stays
-          hid = val(after(side(e[i], "home"), "\"team\":{"), "\"id\":\"")
           m = split(after(e[i], "\"details\":["), g, /[{]"type":[{]/)
           for (q = 2; q <= m; q++) if (index(g[q], "\"scoringPlay\":true")) {
             w = val(g[q], "\"shortName\":\""); sub(/^[^ ]*[.] /, "", w); gsub(/[|\\]/, "", w)
@@ -255,7 +256,7 @@ parse_matches() { # parse_matches DAY|MONTH LEAGUE, scoreboard JSON on stdin -> 
             if (w != "") sc[val(after(g[q], "\"team\":{"), "\"id\":\"") == hid] = w (index(g[q], "\"ownGoal\":true") ? " og " : " ") t "\047"
           }
         }
-        printf "%d|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n", ep(d), h, a, (index(e[i], "\"timeValid\":false") ? "false" : "true"), st, hs, as, c, day, sc[1], sc[0], ps, lg } }'
+        printf "%d|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n", ep(d), h, a, (index(e[i], "\"timeValid\":false") ? "false" : "true"), st, hs, as, c, day, sc[1], sc[0], ps, lg, hid, aid } }'
 }
 save_matches() { # MATCHFILE.tmp -> MATCHFILE, if it differs
   sort -t'|' -k1,1n -k13,13 "$MATCHFILE.tmp" > "$MATCHFILE.new" && rm -f "$MATCHFILE.tmp"
@@ -336,7 +337,7 @@ local_time() { # local_time EPOCH -> "YYYY M D HHMM" in the clock's time zone
 # ("Home 1 - 0 Away|Live|67'|home's latest scorer|away's|", or "...|||home possession" at 0-0), then those just finished, then the next ones
 # Live matches of the first league in MATCHES come before those of the next. When more of a
 # league are being played than fit, the ones shown move on every minute.
-# With a league known, its name is the 7th field.
+# With a league known, its name is the 7th field, then come the ids of the two teams.
 next_matches() {
   now=$(date +%s); tj=$(jdn "$(date +%Y)" "$(num "$(date +%m)")" "$(num "$(date +%d)")")
   ok=$(cat "$MATCHES_OK" 2>/dev/null); [ $(( now - ${ok:-0} )) -gt 300 ] && old=1 || old=0    # is the score out of date?
@@ -350,8 +351,8 @@ next_matches() {
             n -= m }
           for (x = 1; x <= j && n > 0; x++) { print b[x]; n-- }
           for (x = 1; x <= k && n > 0; x++) { print c[x]; n-- } }' "$MATCHFILE" 2>/dev/null |
-  while IFS='|' read -r e h a ok st hs as c day sh sa ps lg; do
-    lg=${lg#*:}; tail=${lg:+||||$lg}
+  while IFS='|' read -r e h a ok st hs as c day sh sa ps lg hi ai; do
+    lg=${lg#*:}${hi:+|$hi|$ai}; tail=${lg:+||||$lg}
     if [ "$st" = in ]; then
       [ "$c" = HT ] && c="Half time"
       if [ $old = 1 ]; then echo "$h $hs - $as $a|Now|score at $(echo "$c" | tr H h)$tail"; elif [ "$hs$as" = 00 ]; then echo "$h 0 - 0 $a|Live|$c|||$(round "$ps")${lg:+|$lg}"
@@ -621,14 +622,20 @@ draw_matches() { # the next two matches, under the week, beside the league's log
        [ -f "$l" ] && { img "$l" "$MG" $(( MLINE + 3 + (H - MG - MLINE - 3 - LOGOH) / 2 )); ml=$(( MG + LOGOW + 24 )); };;
   esac
   mr=$(( W - LW + MG )); mw=$(( W - ml - mr ))       # the matches are centred in what is left
-  echo "$MSHOWN" | while IFS='|' read -r who day at sh sa ps l; do
+  echo "$MSHOWN" | while IFS='|' read -r who day at sh sa ps l hi ai; do
     [ $mixed = 1 ] && [ -f "$LOGOS/$l-small.png" ] && img "$LOGOS/$l-small.png" $(( MG + (LOGOW - 110) / 2 )) $(( y + 9 ))
-    txt "$SEMI" "$(fitpx MED 66 "$mw" "$(plain "$who")")" "$y" "$ml" "$mr" c "$who"
+    if has_crests; then            # crest, names, crest: centred together
+      n=$(plain "$who"); p=$(fitpx SEMI 66 $(( mw - 2 * CREST - 28 )) "$n"); w=$(textw SEMI "$p" "$n")
+      x=$(( ml + (mw - w - 2 * CREST - 28) / 2 )); cy=$(( y + 7 ))
+      img "$LOGOS/teams/$hi.png" "$x" "$cy"; img "$LOGOS/teams/$ai.png" $(( x + CREST + 28 + w )) "$cy"
+      txt "$SEMI" "$p" $(( y + (66 - p) / 2 )) $(( x + CREST + 14 )) 0 l "$who"
+    else txt "$SEMI" "$(fitpx MED 66 "$mw" "$(plain "$who")")" "$y" "$ml" "$mr" c "$who"; fi
     if [ "$day" = Live ]; then draw_live
     else txt "$REG" 50 $(( y + 72 )) "$ml" "$mr" c "$day  ·  $at"; fi
     y=$(( y + MRH ))
   done
 }
+has_crests() { [ -n "$hi" ] && [ -f "$LOGOS/teams/$hi.png" ] && [ -f "$LOGOS/teams/$ai.png" ]; }   # both or none
 redraw_matches() { # only that section, so a score doesn't redraw the whole screen
   box "$MLINE" 0 "$LW" $(( H - MLINE )) WHITE
   draw_matches; refresh "$MLINE" 0 "$LW" $(( H - MLINE ))
@@ -648,7 +655,7 @@ textw() { # textw MED|SEMI|REG PX TEXT -> width in px (no kerning; close enough 
       else if ((j = index(a, c)) > 0) v += w[j] }
     printf "%d", v * px / 1000 + 0.5 }'
 }
-fitpx() { # fitpx MED|REG PX MAXW TEXT -> PX, or smaller so the text fits in MAXW
+fitpx() { # fitpx MED|SEMI|REG PX MAXW TEXT -> PX, or smaller so the text fits in MAXW
   _w=$(textw "$1" 1000 "$4"); [ "$_w" -gt 0 ] || { echo "$2"; return; }
   _p=$(( $3 * 1000 / _w )); [ "$_p" -lt "$2" ] && echo "$_p" || echo "$2"
 }
@@ -970,12 +977,17 @@ matches_changed() { # is what draw_matches last showed out of date? (a new score
 view_matches() { # the next 8 matches: day, time, teams
   view_title "Matches"
   next_matches 8 > /tmp/tableclock.next; y=150; last=""
-  while IFS='|' read -r who day at _ _ _ l; do
+  while IFS='|' read -r who day at _ _ _ l hi ai; do
     [ "$at" = "time to be confirmed" ] && at="time TBC"
     [ "$day" = "$last" ] || txt "$SEMI" 58 "$y" "$VW_M" 0 l "$day"
     last=$day
-    txt "$REG" "$(fitpx REG 58 330 "$at")" "$y" 340 0 l "$at"
-    txt "$MED" "$(fitpx MED 62 $(( W - VW_M - 690 - 90 )) "$(plain "$who")")" $(( y - 2 )) 690 0 l "$who"
+    txt "$REG" "$(fitpx REG 58 260 "$at")" "$y" 340 0 l "$at"
+    n=$(plain "$who"); x=620; w=$(( W - VW_M - 620 - 90 ))
+    if has_crests; then
+      x=$(( 620 + CREST + 14 )); p=$(fitpx MED 62 $(( w - 2 * CREST - 28 )) "$n")
+      img "$LOGOS/teams/$hi.png" 620 $(( y + 3 )); img "$LOGOS/teams/$ai.png" $(( x + $(textw MED "$p" "$n") + 14 )) $(( y + 3 ))
+    else p=$(fitpx MED 62 "$w" "$n"); fi
+    txt "$MED" "$p" $(( y - 2 + (62 - p) / 2 )) "$x" 0 l "$who"
     case "$MATCHES" in *" "*) [ -f "$LOGOS/$l-mini.png" ] && img "$LOGOS/$l-mini.png" $(( W - VW_M - 70 )) $(( y - 6 ));; esac
     y=$(( y + 113 ))
   done < /tmp/tableclock.next

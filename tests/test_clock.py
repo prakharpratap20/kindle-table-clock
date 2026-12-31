@@ -124,8 +124,8 @@ class Matches(ClockTest):
         self.put("day-20270102.json", scoreboard(("2027-01-02T15:00Z", "Nottm Forest", "Brighton"), ("2027-01-02T12:30Z", "A|B", "C", "pre", False)))
         self.put("day-20270120.json", scoreboard())
         self.sh("update_matches")
-        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true|in|0|0|0'|20261231|||0.0|1:eng.1",
-                         f"{epoch('2027-01-02 12:30')}|AB|C|false|pre||||20270102||||1:eng.1", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true|pre||||20270102||||1:eng.1"])
+        self.assertEqual(self.get(self.FILE).splitlines(), [f"{epoch('2026-12-31 06:00')}|Leeds|Everton|true|in|0|0|0'|20261231|||0.0|1:eng.1|11|22",
+                         f"{epoch('2027-01-02 12:30')}|AB|C|false|pre||||20270102||||1:eng.1|11|22", f"{epoch('2027-01-02 15:00')}|Nottm Forest|Brighton|true|pre||||20270102||||1:eng.1|11|22"])
         self.assertNotIn("20261220", self.get("urls"))
         self.assertIn("matches unchanged", self.sh("update_matches"))
 
@@ -168,14 +168,14 @@ class Matches(ClockTest):
         go = lambda now="2026-12-31 06:30": self.sh('d=$(live_days); [ -n "$d" ] && update_live $d; next_matches 2', now).splitlines()
         self.assertEqual(self.sh("live_days", "2026-12-31 05:59"), "")            # not before the start
         self.put("day-20261231.json", scoreboard(self.PLAYING)); self.put("urls", "")
-        self.assertEqual(go(), ["Leeds 1 - 0 Everton|Live|28'||||eng.1", "A v B|Sat 2 Jan|12:30 PM"])
+        self.assertEqual(go(), ["Leeds 1 - 0 Everton|Live|28'||||eng.1|11|22", "A v B|Sat 2 Jan|12:30 PM"])
         self.assertEqual(self.get("urls").count("\n"), 1)
         c = self.draw("draw_matches"); self.assertIn("live.png", self.images(c)); self.assertIn("28'", self.texts(c))
-        self.assertEqual(self.sh("next_matches 1", "2026-12-31 06:40"), "Leeds 1 - 0 Everton|Now|score at 28'||||eng.1")   # no answer for 10 min
+        self.assertEqual(self.sh("next_matches 1", "2026-12-31 06:40"), "Leeds 1 - 0 Everton|Now|score at 28'||||eng.1|11|22")   # no answer for 10 min
         self.put("day-20261231.json", scoreboard((*self.PLAYING[:5], 1, 1, "45'+2'", "STATUS_HALFTIME")))
-        self.assertEqual(go("2026-12-31 06:50")[0], "Leeds 1 - 1 Everton|Live|Half time||||eng.1")
+        self.assertEqual(go("2026-12-31 06:50")[0], "Leeds 1 - 1 Everton|Live|Half time||||eng.1|11|22")
         self.put("day-20261231.json", scoreboard((*self.PLAYING[:3], "post", True, 2, 1, "90'+4'", "STATUS_FULL_TIME")))
-        self.assertEqual(go("2026-12-31 07:55")[0], "Leeds 2 - 1 Everton|Today|Full time||||eng.1")
+        self.assertEqual(go("2026-12-31 07:55")[0], "Leeds 2 - 1 Everton|Today|Full time||||eng.1|11|22")
         self.assertEqual(self.sh("live_days", "2026-12-31 07:56"), "")            # over: no more checks
         self.assertEqual(self.sh("next_matches 1", "2026-12-31 08:16"), "A v B|Sat 2 Jan|12:30 PM")
 
@@ -192,7 +192,7 @@ class Matches(ClockTest):
 
     def test_scorers(self):     # the latest of each team, on its side of the minute
         n, c = self.live(2, 1, goals=(("home", "A. Stach", "12'"), ("away", "João Pedro", "25'"), ("home", "D. Calvert-Lewin", "45'+2'")))
-        self.assertEqual(n, "Leeds 2 - 1 Everton|Live|43'|Calvert-Lewin 45+2'|João Pedro 25'|")
+        self.assertEqual(n, "Leeds 2 - 1 Everton|Live|43'|Calvert-Lewin 45+2'|João Pedro 25'|||11|22")
         l, r, m = ([x for x in c if x.text and k in x.text][0] for k in ("Calvert", "Pedro", "43'")); b, = [x for x in c if x.kind == "image"]
         self.assertGreaterEqual(l.left, 56); self.assertLessEqual(1448 - l.right, b.x)            # its box ends before the badge
         self.assertGreater(r.left, m.left); self.assertLessEqual(1448 - r.right, 841)
@@ -203,7 +203,7 @@ class Matches(ClockTest):
         self.assertEqual(self.sh('W=1448; sw=177; ty=0; REG=x; txt() { echo "$2 $7"; }; draw_scorer 0 "Williams-Barnett 45+2\'"').split(" ", 1)[1], "W-Barnett 45+2'")
 
     def test_possession_at_0_0(self):
-        n, c = self.live(0, 0); self.assertEqual(n, "Leeds 0 - 0 Everton|Live|43'|||58")
+        n, c = self.live(0, 0); self.assertEqual(n, "Leeds 0 - 0 Everton|Live|43'|||58||11|22")
         self.assertIn("58%", self.texts(c)); self.assertIn("42%", self.texts(c))
         for clock, name in (("45'+2'", "STATUS_FIRST_HALF"), ("45'", "STATUS_HALFTIME")):
             _, c = self.live(0, 0, clock, name); t = [x for x in c if x.text and "%" in x.text]
@@ -257,6 +257,22 @@ class Matches(ClockTest):
         self.assertEqual(set(shown("a", "A")), {"a A"}); self.assertEqual(set(shown("ab", "AB")), {"a b"})
         o = shown("a", "ABC"); self.assertTrue(all(x.startswith("a ") for x in o)); self.assertEqual({x[2] for x in o}, set("ABC"))
         self.assertEqual({c for x in shown("abc", "AB") for c in x.split()}, set("abc"))
+
+    def test_crests(self):
+        fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos/teams")
+        for n in os.listdir(src): os.symlink(os.path.join(src, n), os.path.join(fonts, n))
+        t = epoch("2026-12-31 20:00"); crests = lambda c: [x for x in c if x.kind == "image" and "/teams/" in x.file]
+        for who in (("A", "B"), ("Nottm Forest", "Bournemouth")):
+            self.put(self.FILE, f"{t}|{who[0]}|{who[1]}|true|pre||||20261231||||1:eng.1|11|22\n")
+            for n in ("11", "22"):
+                if os.path.exists(self.p(f"tmp/tableclock/fonts/logos/teams/{n}.png")): os.remove(self.p(f"tmp/tableclock/fonts/logos/teams/{n}.png"))
+            self.put("tmp/tableclock/fonts/logos/teams/11.png", ""); self.assertEqual(crests(self.draw()), [])      # both or none
+            self.put("tmp/tableclock/fonts/logos/teams/22.png", "")
+            for what, font, lo, hi in (("draw_all", "SEMI", 56, 841), ("draw_view matches", "MED", 620, 1302)):
+                c = self.draw(what); a, b = crests(c); m, = [x for x in c if x.text == " v ".join(who)]
+                self.assertEqual([os.path.basename(x.file) for x in (a, b)], ["11.png", "22.png"])
+                self.assertGreaterEqual(a.x, lo); self.assertLess(a.x + 52, m.left)
+                self.assertGreater(b.x, m.left + int(self.sh(f'textw {font} {m.px} "{m.text}"'))); self.assertLessEqual(b.x + 52, hi)
 
     def test_logos_of_two_leagues(self):
         fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos")

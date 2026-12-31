@@ -100,7 +100,8 @@ class Sync(ClockTest):
         self.srv.publish(); self.assertNotEqual(self.srv.bundle()[1], v)
         self.assertIn("once.sh", [a for a, _ in self.srv.files()])
         os.makedirs(self.p("repo/device/logos")); self.put("repo/device/logos/eng.1.png", "")
-        self.assertIn("fonts/logos/eng.1.png", [a for a, _ in self.srv.files()])
+        os.makedirs(self.p("repo/device/logos/teams")); self.put("repo/device/logos/teams/11.png", "")
+        self.assertLessEqual({"fonts/logos/eng.1.png", "fonts/logos/teams/11.png"}, {a for a, _ in self.srv.files()})
 
 
     HOSTFILE = "mnt/us/extensions/clock/sync_host"
