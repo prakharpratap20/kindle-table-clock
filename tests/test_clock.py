@@ -11,18 +11,18 @@ class Time(ClockTest):
         for now, digits, ap in (("2026-12-31 00:05", "12:05", "AM"), ("2026-12-31 09:08", "9:08", "AM"),
                                 ("2026-12-31 12:00", "12:00", "PM"), ("2026-12-31 23:59", "11:59", "PM")):
             t = self.texts(self.draw("draw_time", now=now))
-            self.assertEqual(t, [digits, "Thursday", f"31 December  ·  {ap}"])
+            self.assertEqual(t, [digits, f"Thursday, 31 December  ·  {ap}"])
 
     def test_24_hour(self):
-        self.assertEqual(self.texts(self.draw("draw_time", now="2027-01-01 00:05", config="H24=1")), ["00:05", "Friday", "1 January"])
+        self.assertEqual(self.texts(self.draw("draw_time", now="2027-01-01 00:05", config="H24=1")), ["00:05", "Friday, 1 January"])
 
-    def test_date_line(self):       # weekday, symbol, date: in order, not touching, centred
+    def test_date_line(self):       # symbol, then the date: not touching, centred together
         for now in ("2026-12-31 22:33", "2026-09-30 12:00", "2027-05-07 09:00"):
-            c = self.draw("draw_time", now); (day, date), (icon,) = [x for x in c if x.kind == "text"][1:], [x for x in c if x.kind == "image"]
+            c = self.draw("draw_time", now); date, = [x for x in c if x.kind == "text"][1:]; icon, = [x for x in c if x.kind == "image"]
             self.assertTrue(os.path.exists(icon.file))
-            end = lambda t: t.left + int(self.sh(f'textw SEMI {t.px} "{t.text}"'))
-            self.assertLess(end(day), icon.x); self.assertLess(icon.x + 42, date.left)
-            self.assertGreaterEqual(day.left, 56); self.assertAlmostEqual(day.left, 897 - end(date), delta=2)
+            end = date.left + int(self.sh(f'textw SEMI {date.px} "{date.text}"'))
+            self.assertLess(icon.x + 42, date.left)
+            self.assertGreaterEqual(icon.x, 56); self.assertAlmostEqual(icon.x, 897 - end, delta=2)
 
     def test_big_clock_view(self):
         self.weather()

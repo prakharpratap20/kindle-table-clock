@@ -94,12 +94,11 @@ draw_time() {
   T="$hh:$mm"
   box "$TTOP" "$TL" $(( TR - TL )) $(( DTOP + DPX - TTOP + 10 )) WHITE
   txt "$BEBAS" "$TP" "$TTOP" "$TL" $(( W - TR )) c "$T"
-  # weekday, calendar symbol, date: placed one after the other, centred together
-  d1=$(date +%A); d2="$(num "$(date +%d)")$(date '+ %B')$ap"; w1=$(textw SEMI "$DPX" "$d1")
-  x=$(( TL + (TR - TL - w1 - DIC - 36 - $(textw SEMI "$DPX" "$d2")) / 2 ))
-  txt "$SEMI" "$DPX" "$DTOP" "$x" 0 l "$d1"
-  img "$DIR/fonts/calendar.png" $(( x + w1 + 18 )) $(( DTOP + 8 ))
-  txt "$SEMI" "$DPX" "$DTOP" $(( x + w1 + DIC + 36 )) 0 l "$d2"
+  # calendar symbol, then the date, centred together
+  dl="$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"
+  x=$(( TL + (TR - TL - DIC - 18 - $(textw SEMI "$DPX" "$dl")) / 2 ))
+  img "$DIR/fonts/calendar.png" "$x" $(( DTOP + 8 ))
+  txt "$SEMI" "$DPX" "$DTOP" $(( x + DIC + 18 )) 0 l "$dl"
 }
 refresh_time() { refresh "$TTOP" "$TL" $(( TR - TL )) $(( DTOP + DPX - TTOP + 10 )); }
 # ---- Weather --------------------------------------------------------------------
