@@ -15,7 +15,7 @@ Kindle boots, works in all four orientations, and needs no app or account.
 </p>
 
 - **Clock**: large digits, 12-hour (with AM/PM) or 24-hour.
-- **Weather**: temperature, conditions, today's high/low and humidity, from
+- **Weather**: temperature, conditions (with a symbol in landscape), today's high/low and humidity, from
   [Open-Meteo](https://open-meteo.com) (free, no API key).
 - **Air quality**: AQI on the US (EPA) or Indian (CPCB) scale, plus PM2.5.
 - **Calendar**: the current month with today highlighted.

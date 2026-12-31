@@ -53,7 +53,8 @@ W=1072; H=1448
 txt() {
   _c=""; [ "$6" = c ] && _c=-m
   _w=""; [ "$8" = white ] && _w="-C WHITE -O"
-  "$FBINK" -q -b $_c $_w -t regular="$1",px=$2,top=$3,left=$4,right=$5 "$7"
+  _s=$7; case "$_s" in -*) _s="−${_s#-}";; esac   # a leading "-" (-5°) would be read as an option
+  "$FBINK" -q -b $_c $_w -t regular="$1",px=$2,top=$3,left=$4,right=$5 "$_s"
 }
 # box TOP LEFT WIDTH HEIGHT COLOR(BLACK|WHITE)
 box() { "$FBINK" -q -b -B "$5" -k top=$1,left=$2,width=$3,height=$4; }
@@ -303,6 +304,15 @@ condition() { # long name, for the main line
     95|96|99) echo "Thunderstorm";; *) echo "—";;
   esac
 }
+icon() { # the symbol in fonts/weather/ for a weather code; sun or moon by today's sunrise and sunset
+  dn=day; now=$(date +%H%M)
+  [ -n "$SR" ] && [ -n "$SS" ] && { [ "$now" -lt "$SR" ] || [ "$now" -ge "$SS" ]; } && dn=night
+  case "$1" in
+    0) echo "clear-$dn";; 1|2) echo "partly-$dn";; 3) echo cloudy;; 45|48) echo fog;;
+    51|53|55|56|57) echo drizzle;; 61|63|65|66|67|80|81|82) echo rain;;
+    71|73|75|77|85|86) echo snow;; 95|96|99) echo thunder;;
+  esac
+}
 load_weather() {
   T=""; AQI=""; PM25=""
   [ -f "$WEATHER" ] && . "$WEATHER"
@@ -436,6 +446,7 @@ draw_cards() {
     cx=$(( KX + tw + 30 )); cond=$(condition "$C")
     txt "$MED" "$(fitpx MED 56 $(( KX + KW - cx )) "$cond")" 111 "$cx" 0 l "$cond"
     hum="Humidity ${HU}%"; [ -n "$STALE" ] && hum="Updated $STALE"; txt "$REG" "$(fitpx REG 44 $(( KX + KW - cx )) "$hum")" 170 "$cx" 0 l "$hum"
+    ic=$(icon "$C"); [ -n "$ic" ] && img "$DIR/fonts/weather/$ic.png" $(( KX + KW - 72 )) 38   # top right corner
     by=271; bx0=$(( KX + 70 )); bx1=$(( KX + KW - 70 ))
     txt "$MED" 46 240 "$KX" 0 l "${LO}°"
     txt "$MED" 46 240 $(( KX + KW - $(textw MED 46 "${HI}°") )) 0 l "${HI}°"
@@ -936,6 +947,7 @@ touch_loop() {
 # ---- Preview mode (used on the Mac to render the layout) -----------------------------
 if [ -n "$PREVIEW" ]; then
   apply_orientation; [ -n "$PREVIEW_WEATHER" ] && update_weather >&2
+  [ -n "$PREVIEW_SET" ] && echo "$PREVIEW_SET" >> "$WEATHER"   # e.g. "C=61 T=-10"
   [ -n "$PREVIEW_AGE" ] && echo $(( $(date +%s) - PREVIEW_AGE )) > "$WEATHER_OK"   # pretend the weather is this old
   if [ -n "$PREVIEW_VIEW" ]; then draw_view "$PREVIEW_VIEW"; else draw_all; fi; refresh; exit 0
 fi
