@@ -20,6 +20,7 @@ STUBS = {
     "lipc-get-prop": 'case $2 in wirelessEnable) cat "$BOX/wifi";; cmState) cat "$BOX/state";; esac',
     "lipc-set-prop": 'echo "set $2=$3" >> "$BOX/lipc"; [ "$2" = wirelessEnable ] && echo "$3" > "$BOX/wifi"; exit 0',
     "route": 'echo "0.0.0.0 10.0.0.1 0.0.0.0 UG"',
+    "ifconfig": 'echo "          inet addr:127.0.0.1  Bcast:127.0.0.255  Mask:255.255.255.0"',
     "ping": '[ -f "$BOX/router" ]',
     "mntroot": "exit 0",
 }

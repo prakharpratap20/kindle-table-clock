@@ -56,6 +56,7 @@ class Sync(ClockTest):
         self.put("repo/clock/clock.log", "skip me"); self.put("repo/device/config.sh", f'SYNC_KEY="{self.KEY}"\nMINE=1\n')
         self.srv.CLOCK, self.srv.DEVICE, self.srv.CONFIG = self.p("repo/clock"), self.p("repo/device"), self.p("repo/device/config.sh")
         self.srv.log = lambda m: None
+        self.srv.publish()
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), self.srv.Handler); self.port = self.http.server_port
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.addCleanup(self.http.server_close); self.addCleanup(self.http.shutdown)
@@ -81,7 +82,7 @@ class Sync(ClockTest):
         self.assertIsNone(self.get("mnt/us/extensions/clock/bin/clock.sh")); self.assertIsNone(self.get("repo/device/clock.log"))
 
     def test_broken_clock_is_not_installed(self):
-        self.put("repo/clock/bin/clock.sh", "if then (\n")
+        self.put("repo/clock/bin/clock.sh", "if then (\n"); self.srv.publish()
         self.assertIn("has errors, not applied", self.sync()); self.assertIsNone(self.get("mnt/us/extensions/clock/bin/clock.sh"))
 
     def test_server_off(self):
@@ -94,9 +95,44 @@ class Sync(ClockTest):
 
     def test_version_and_once_script(self):
         data, v = self.srv.bundle(); self.assertEqual(v, hashlib.sha256(data + self.KEY.encode()).hexdigest())
-        self.srv._cache.clear(); self.assertEqual(self.srv.bundle()[1], v)          # same files, same version
-        self.srv._cache.clear(); self.put("repo/device/once.sh", "echo hi\n"); self.assertNotEqual(self.srv.bundle()[1], v)
+        self.srv.publish(); self.assertEqual(self.srv.bundle()[1], v)              # same files, same version
+        self.put("repo/device/once.sh", "echo hi\n"); self.assertEqual(self.srv.bundle()[1], v)    # not until published
+        self.srv.publish(); self.assertNotEqual(self.srv.bundle()[1], v)
         self.assertIn("once.sh", [a for a, _ in self.srv.files()])
+
+
+    HOSTFILE = "mnt/us/extensions/clock/sync_host"
+
+    def loop(self, host, checks=3, script=""):      # sync_loop, stopped after `checks` waits
+        wait = f'n=0; sleep() {{ n=$((n+1)); [ $n -ge {checks} ] && touch "$STOP"; }}; rm -f "$STOP"\n'
+        return self.sh(wait + script + "sync_loop", config=f"SYNC_HOST={host}; SYNC_KEY={self.KEY}", timeout=60)
+
+    def test_finds_a_computer_that_moved(self):
+        old = f"127.0.0.250:{self.port}"            # nothing answers there
+        self.stub("curl", 'case "$*" in *127.0.0.1:*) exec /usr/bin/curl "$@";; esac; exit 7')
+        out = self.loop(old)
+        self.assertIn(f"found the computer at 127.0.0.1:{self.port}", out); self.assertIn("sync: applied", out)
+        self.assertEqual(self.get(self.HOSTFILE), f"{old} 127.0.0.1:{self.port}\n")
+        self.assertIn(f"checking 127.0.0.1:{self.port}", self.loop(old, 1))          # remembered
+        self.assertIn("checking 127.0.0.9:1 ", self.loop("127.0.0.9:1", 1))          # an edited SYNC_HOST wins
+
+    def test_search_covers_the_network_and_gives_up(self):
+        self.stub("curl", 'for u; do :; done; echo "$u" >> "$BOX/urls"; exit 7')
+        self.assertEqual(self.sh("find_host || echo no", config="SYNC_HOST=10.9.9.9:8765"), "no")
+        self.assertEqual(sorted(self.get("urls").split()), sorted(f"http://127.0.0.{i}:8765/v" for i in range(1, 255)))
+        self.assertIsNone(self.get(self.HOSTFILE))
+
+    def test_no_search_without_a_network(self):
+        self.stub("ifconfig", "exit 1"); self.assertEqual(self.sh("find_host || echo no", config="SYNC_HOST=10.9.9.9:8765"), "no")
+        self.assertIsNone(self.get("urls"))
+
+    def test_search_schedule(self):
+        out = self.loop("10.9.9.9:8765", 24, 'sync_once() { echo check; return 1; }; find_host() { echo search; return 1; }\n')
+        steps = out.split("\n", 1)[1].replace("check\nsearch", "search").splitlines()
+        self.assertEqual([i + 1 for i, x in enumerate(steps) if x == "search"], [3, 13, 23])
+
+    def test_background_job(self):
+        a = self.srv.agent(8765); self.assertIn("--serve", a["ProgramArguments"]); self.assertTrue(a["RunAtLoad"] and a["KeepAlive"])
 
 
 class StartAndWatchdog(ClockTest):

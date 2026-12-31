@@ -11,7 +11,7 @@ H24=0                                    # 1 = 24-hour clock
 WEEK_START=sun                           # sun | mon: first column of the calendar
 HOLIDAYS=off                             # a list in holidays/ (e.g. india), or off
 MIDDLE_CARD=aqi                          # aqi | countdown: the middle card
-SYNC_HOST=""                             # computer to fetch updates from (ip:port), or empty
+SYNC_HOST=""                             # computer to fetch updates from (ip:port), or empty; searched for if it moves
 SYNC_KEY=""                              # shared secret that signs those updates
 SYNC_EVERY=60                            # seconds between update checks
 WEATHER_EVERY=900                        # seconds between weather checks
@@ -39,6 +39,7 @@ CDMONTH=/tmp/tableclock.cdmonth          # what the countdown picker shows: "YYY
 WEATHER=$DIR/weather
 DRAWN=$DIR/drawn
 WEATHER_OK=$DIR/weather_ok               # time (epoch) of the last weather fetch that worked
+HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
 WIFIOFF=$SRC/wifi_off                    # exists while wifi_reconnect has Wi-Fi turned off
 PIDS=""
 
@@ -187,6 +188,7 @@ update_weather() {
 # checked against that hash (so only the holder of the key can send updates),
 # syntax-checked, copied over the extension and the clock restarts. The clock log is
 # sent back on each check. Nothing on the Kindle listens for connections.
+# If the computer stops answering, its address may have changed: find_host looks for it.
 keyed() { { cat "$1"; printf '%s' "$SYNC_KEY"; } | sha256sum | cut -c1-64; }
 post_log() {
   f=/tmp/tableclock.logpost
@@ -201,8 +203,29 @@ post_log() {
       cat "$f"; } | nc "${SYNC_HOST%:*}" "${SYNC_HOST##*:}" >/dev/null 2>&1
   fi
 }
+ask_version() { fetch "http://$1/v" "$2" 2>/dev/null | tr -cd 0-9a-f | cut -c1-64; }
+# Ask every address on the Kindle's own network (x.x.x.1-254) for a version, 32 at a time.
+# An answer is only a candidate: updates from it must still pass the key check.
+find_host() {
+  net=$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet \(addr:\)\{0,1\}\([0-9]*\.[0-9]*\.[0-9]*\)\.[0-9].*/\2/p' | head -n 1)
+  [ -n "$net" ] || return 1
+  port=${SYNC_HOST##*:}; f=/tmp/tableclock.found; rm -f "$f"; i=1
+  while [ $i -le 254 ] && [ ! -s "$f" ] && [ ! -f "$STOP" ]; do
+    jobs=""
+    while :; do
+      { v=$(ask_version "$net.$i:$port" 3); [ ${#v} -eq 64 ] && echo "$net.$i:$port" > "$f"; } &
+      jobs="$jobs $!"; i=$((i + 1))
+      [ $i -gt 254 ] || [ $((i % 32)) -eq 0 ] && break
+    done
+    wait $jobs
+  done
+  [ -s "$f" ] || return 1
+  SYNC_HOST=$(cat "$f"); rm -f "$f"
+  echo "$CONFHOST $SYNC_HOST" > "$HOSTFILE"
+  log "sync: found the computer at $SYNC_HOST"
+}
 sync_once() {
-  v=$(fetch "http://$SYNC_HOST/v" 8 2>/dev/null | tr -cd 0-9a-f | cut -c1-64)
+  v=$(ask_version "$SYNC_HOST" 8)
   [ ${#v} -eq 64 ] || return 1
   post_log
   [ "$v" = "$(cat "$SRC/sync_version" 2>/dev/null)" ] && return 0
@@ -222,9 +245,19 @@ sync_loop() {
     command -v $c >/dev/null 2>&1 || { log "sync: $c missing, updates off"
       while [ ! -f "$STOP" ]; do sleep 3600; done; return; }
   done
+  # Start where the computer was last found, unless SYNC_HOST was edited since.
+  CONFHOST=$SYNC_HOST; found=$(cat "$HOSTFILE" 2>/dev/null)
+  [ "${found% *}" = "$CONFHOST" ] && SYNC_HOST=${found#* }
   log "sync: checking $SYNC_HOST every ${SYNC_EVERY}s"
-  lastpost=""
-  while [ ! -f "$STOP" ]; do sync_once; sleep "$SYNC_EVERY"; done
+  lastpost=""; miss=0
+  while [ ! -f "$STOP" ]; do
+    if sync_once; then miss=0
+    else   # look for the computer after 3 missed checks, then every 10 (it may just be off)
+      miss=$((miss + 1))
+      if [ $((miss % 10)) -eq 3 ] && find_host; then miss=0; sync_once; fi
+    fi
+    sleep "$SYNC_EVERY"
+  done
 }
 
 # Turn Wi-Fi off and on again, for when the Kindle has dropped off the network and

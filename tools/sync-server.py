@@ -6,13 +6,18 @@ the current version every minute. The version is sha256(bundle + SYNC_KEY), so t
 Kindle can check a downloaded bundle came from whoever holds the key.
 
 The bundle is the repo's clock/ folder plus your own config.sh, which lives outside
-git in device/config.sh (it must set SYNC_HOST and SYNC_KEY). It is packed once, when
-the server starts, so edits in progress never reach the Kindle: restart the server
-to publish. The Kindle's log is saved to device/clock.log.
+git in device/config.sh (it must set SYNC_HOST and SYNC_KEY). Publishing packs it into
+device/bundle.tar.gz, and only that file is served, so edits in progress never reach
+the Kindle. The Kindle's log is saved to device/clock.log.
 
-Usage: tools/sync-server.py [--port 8765]          (Python 3, standard library only)
+Usage (Python 3, standard library only):
+  tools/sync-server.py              publish, then serve (unless a server is already running)
+  tools/sync-server.py --serve      serve what was last published
+  tools/sync-server.py --install    macOS: keep a server running in the background, from login
+  tools/sync-server.py --uninstall  macOS: stop that and remove it
+  --port N                          another port than 8765
 """
-import gzip, hashlib, hmac, io, os, re, sys, tarfile, time
+import errno, gzip, hashlib, hmac, io, os, plistlib, re, subprocess, sys, tarfile, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -20,7 +25,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLOCK = os.path.join(ROOT, "clock")
 DEVICE = os.path.join(ROOT, "device")
 CONFIG = os.path.join(DEVICE, "config.sh")
-SKIP = {"weather", "drawn", "rotation", "sync_version", "once.sh", "once.done", "clock.log", "install.log", ".DS_Store"}
+LABEL = "kindle-table-clock.sync-server"
+AGENT = os.path.expanduser(f"~/Library/LaunchAgents/{LABEL}.plist")
+SKIP = {"sync_host", "wifi_off", "countdown", "weather", "drawn", "rotation", "sync_version", "once.sh", "once.done", "clock.log", "install.log", ".DS_Store"}
 
 
 def files():
@@ -46,29 +53,37 @@ def key():
     return m.group(1)
 
 
-_cache = {}
+def published():
+    return os.path.join(DEVICE, "bundle.tar.gz")
+
+
+def publish():
+    """Pack the bundle for the Kindle. The same files always give the same bundle."""
+    fl = files()
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for arc, p in fl:
+            ti = tarfile.TarInfo(arc)
+            ti.size = os.path.getsize(p)
+            ti.mode = 0o755 if os.access(p, os.X_OK) else 0o644
+            ti.mtime = 0
+            with open(p, "rb") as f:
+                tar.addfile(ti, f)
+    gz = io.BytesIO()
+    with gzip.GzipFile(fileobj=gz, mode="wb", mtime=0) as g:
+        g.write(raw.getvalue())
+    tmp = published() + ".tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:   # it holds SYNC_KEY
+        f.write(gz.getvalue())
+    os.replace(tmp, published())
+    log(f"published {bundle()[1][:8]}: {len(fl)} files, {len(gz.getvalue()) // 1024} KB")
 
 
 def bundle():
-    """(bundle bytes, version), packed once per server run. Deterministic."""
-    if not _cache:
-        fl = files()
-        raw = io.BytesIO()
-        with tarfile.open(fileobj=raw, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-            for arc, p in fl:
-                ti = tarfile.TarInfo(arc)
-                ti.size = os.path.getsize(p)
-                ti.mode = 0o755 if os.access(p, os.X_OK) else 0o644
-                ti.mtime = 0
-                with open(p, "rb") as f:
-                    tar.addfile(ti, f)
-        gz = io.BytesIO()
-        with gzip.GzipFile(fileobj=gz, mode="wb", mtime=0) as g:
-            g.write(raw.getvalue())
-        data = gz.getvalue()
-        _cache.update(data=data, version=hashlib.sha256(data + key().encode()).hexdigest())
-        log(f"bundle {_cache['version'][:8]}: {len(fl)} files, {len(data) // 1024} KB")
-    return _cache["data"], _cache["version"]
+    """(bundle bytes, version) of what was last published."""
+    with open(published(), "rb") as f:
+        data = f.read()
+    return data, hashlib.sha256(data + key().encode()).hexdigest()
 
 
 def log(msg):
@@ -110,10 +125,54 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Server(ThreadingHTTPServer):
+    allow_reuse_port = False    # a second server must fail to start, not share the port
+
+
+def agent(port):
+    """The launchd job that keeps a server running."""
+    out = os.path.join(DEVICE, "server.log")
+    return dict(Label=LABEL, RunAtLoad=True, KeepAlive=True, StandardOutPath=out, StandardErrorPath=out,
+                ProgramArguments=[sys.executable, os.path.abspath(__file__), "--serve", "--port", str(port)])
+
+
+def uninstall():
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], stderr=subprocess.DEVNULL)
+    if os.path.exists(AGENT):
+        os.remove(AGENT)
+
+
+def install(port):
+    uninstall()
+    os.makedirs(os.path.dirname(AGENT), exist_ok=True)
+    with open(AGENT, "wb") as f:
+        plistlib.dump(agent(port), f)
+    for _ in range(10):     # launchd needs a moment to let go of a job that was just removed
+        if subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", AGENT], stderr=subprocess.DEVNULL).returncode == 0:
+            return log("the server now runs in the background, and starts when you log in")
+        time.sleep(0.5)
+    sys.exit("launchctl could not start the server")
+
+
 if __name__ == "__main__":
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8765
+    if "--uninstall" in sys.argv:
+        uninstall()
+        log("the background server is removed")
+        sys.exit()
     if not os.path.exists(CONFIG):
         sys.exit(f"Put your settings in {CONFIG} first (see README: Updating over Wi-Fi).")
-    bundle()
+    if "--serve" not in sys.argv and "--install" not in sys.argv or not os.path.exists(published()):
+        publish()
+    if "--install" in sys.argv:
+        install(port)
+        sys.exit()
+    try:
+        server = Server(("", port), Handler)
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE or "--serve" in sys.argv:
+            raise
+        log(f"a server is already running on port {port}: it will send this to the Kindle")
+        sys.exit()
     log(f"serving updates on port {port}")
-    ThreadingHTTPServer(("", port), Handler).serve_forever()
+    server.serve_forever()

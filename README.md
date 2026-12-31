@@ -187,13 +187,19 @@ Kindle listens for connections.
    SYNC_HOST="192.168.1.20:8765"   # this computer's address on your Wi-Fi, and a port
    SYNC_KEY="..."                  # a long random string, e.g. from: openssl rand -hex 24
    ```
-   A fixed address for the computer (a DHCP reservation in your router) helps.
+   If the computer's address changes later, the Kindle finds it again by itself: after
+   three missed checks it asks every address on its network (x.x.x.1 to 254), and
+   again about every ten minutes until the computer answers.
 2. Copy that file to the Kindle once over USB, as `extensions/clock/config.sh`, and
    start the clock.
 3. To send an update, run `tools/sync-server.py` (Python 3, nothing to install). It
-   packs `clock/` plus `device/config.sh` when it starts; within a minute the Kindle
-   downloads it, checks it was signed with `SYNC_KEY` and that `clock.sh` has no syntax
-   errors, installs it and restarts the clock. Restart the server to publish again.
+   packs `clock/` plus `device/config.sh` and serves the result; within a minute the
+   Kindle downloads it, checks it was signed with `SYNC_KEY` and that `clock.sh` has no
+   syntax errors, installs it and restarts the clock. Run it again to publish again.
+
+   On a Mac, `tools/sync-server.py --install` keeps a server running in the background,
+   from login (`--uninstall` removes it). It serves only what you last published, so
+   run `tools/sync-server.py` when your changes are ready.
 4. The Kindle's log arrives in `device/clock.log`, and `device/last-seen` shows when
    it last checked in.
 5. For one-off maintenance, put a shell script in `device/once.sh`: it is sent with
