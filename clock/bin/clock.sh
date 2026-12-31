@@ -41,6 +41,8 @@ CDFILE=${CDFILE:-$SRC/countdown}         # the day the countdown ends (YYYY-MM-D
 CDMONTH=/tmp/tableclock.cdmonth          # what the countdown picker shows: "YYYY" (months) or "YYYY M" (days)
 WEATHER=$DIR/weather
 DRAWN=$DIR/drawn
+WEATHER_OK=$DIR/weather_ok               # time (epoch) of the last weather fetch that worked
+WIFIOFF=$SRC/wifi_off                    # exists while wifi_reconnect has Wi-Fi turned off
 PIDS=""
 
 log() { echo "$(date +%H:%M:%S) $*"; }
@@ -175,6 +177,7 @@ update_weather() {
   cur=${j#*\"current\":\{}; cur=${cur%%\}*}
   t=$(echo "$cur" | sed -n 's/.*"temperature_2m":\([-0-9.]*\).*/\1/p')
   [ -n "$t" ] || { log "weather fetch failed"; return 1; }
+  date +%s > "$WEATHER_OK.tmp" && mv "$WEATHER_OK.tmp" "$WEATHER_OK"
   dy=${j#*\"daily\":\{}; dy=${dy%%\}*}
   dmax=$(arr "$dy" temperature_2m_max); dmin=$(arr "$dy" temperature_2m_min)
   hr=${j#*\"hourly\":\{}; hr=${hr%%\}*}
@@ -261,7 +264,37 @@ sync_loop() {
   while [ ! -f "$STOP" ]; do sync_once; sleep "$SYNC_EVERY"; done
 }
 
-weather_loop() { while [ ! -f "$STOP" ]; do update_weather; sleep "$WEATHER_EVERY"; done; }
+# Turn Wi-Fi off and on again, for when the Kindle has dropped off the network and
+# doesn't rejoin by itself. Leaves it alone in airplane mode, or when the router still
+# answers (then the problem is the internet or the weather service).
+wifi_on() { lipc-set-prop com.lab126.cmd wirelessEnable 1 && rm -f "$WIFIOFF"; }
+wifi_reconnect() {
+  [ "$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 1 ] || { log "wifi: off (airplane mode), leaving it"; return; }
+  gw=$(route -n 2>/dev/null | awk '$1 == "0.0.0.0" { print $2; exit }')
+  if [ -n "$gw" ] && ping -c 3 "$gw" >/dev/null 2>&1; then log "wifi: router answers, not reconnecting"; return; fi
+  log "wifi: reconnecting (state $(lipc-get-prop com.lab126.wifid cmState 2>/dev/null))"
+  touch "$WIFIOFF" 2>/dev/null || return     # so an interrupted reconnect is finished later
+  lipc-set-prop com.lab126.cmd wirelessEnable 0; sleep 5; wifi_on
+  k=0
+  while [ $k -lt 45 ] && [ "$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)" != CONNECTED ]; do sleep 1; k=$((k + 1)); done
+  log "wifi: state $(lipc-get-prop com.lab126.wifid cmState 2>/dev/null) after ${k}s"
+}
+weather_loop() { # after a failed fetch retry sooner; reconnect Wi-Fi on the 3rd failure, then about hourly
+  [ -f "$WIFIOFF" ] && { log "wifi: finishing an interrupted reconnect"; wifi_on; }
+  fails=0
+  while [ ! -f "$STOP" ]; do
+    if update_weather; then fails=0; sleep "$WEATHER_EVERY"; continue; fi
+    fails=$((fails + 1))
+    if [ $((fails % 12)) -eq 3 ]; then wifi_reconnect; sleep 10
+    elif [ $fails -lt 3 ]; then sleep 60
+    else sleep 300; fi
+  done
+}
+stale() { # "3 h ago" when the weather is over an hour old, else nothing
+  _o=$(cat "$WEATHER_OK" 2>/dev/null); [ -n "$_o" ] || return
+  _o=$(( ($(date +%s) - _o) / 3600 ))
+  if [ $_o -ge 48 ]; then echo "$((_o / 24)) days ago"; elif [ $_o -ge 1 ]; then echo "$_o h ago"; fi
+}
 condition() { # long name, for the main line
   case "$1" in
     0) echo "Clear";; 1) echo "Mainly clear";; 2) echo "Partly cloudy";; 3) echo "Overcast";;
@@ -279,6 +312,7 @@ draw_weather() {
   if [ -n "$T" ]; then
     main="${T}°  $(condition "$C")"
     det="H ${HI}°  ·  L ${LO}°  ·  Humidity ${HU}%"
+    [ -n "$STALE" ] && det="H ${HI}°  ·  L ${LO}°  ·  Updated $STALE"
   else
     main="--°"; det="Weather needs Wi-Fi"
   fi
@@ -401,7 +435,7 @@ draw_cards() {
     txt "$MED" 160 71 "$KX" 0 l "$tt"
     cx=$(( KX + tw + 30 )); cond=$(condition "$C")
     txt "$MED" "$(fitpx MED 56 $(( KX + KW - cx )) "$cond")" 111 "$cx" 0 l "$cond"
-    hum="Humidity ${HU}%"; txt "$REG" "$(fitpx REG 44 $(( KX + KW - cx )) "$hum")" 170 "$cx" 0 l "$hum"
+    hum="Humidity ${HU}%"; [ -n "$STALE" ] && hum="Updated $STALE"; txt "$REG" "$(fitpx REG 44 $(( KX + KW - cx )) "$hum")" 170 "$cx" 0 l "$hum"
     by=271; bx0=$(( KX + 70 )); bx1=$(( KX + KW - 70 ))
     txt "$MED" 46 240 "$KX" 0 l "${LO}°"
     txt "$MED" 46 240 $(( KX + KW - $(textw MED 46 "${HI}°") )) 0 l "${HI}°"
@@ -509,7 +543,7 @@ view_time() {
 }
 
 view_weather() {
-  view_title "Weather"
+  st=$(stale); view_title "Weather" "${st:+Updated $st}"
   load_weather
   [ -n "$T" ] || { nodata "Weather needs Wi-Fi"; return; }
   # now: temperature, condition, feels like, today's range; on the right four figures
@@ -801,7 +835,7 @@ section_at() { # section_at X Y -> which part of the landscape screen is there
 
 # ---- Full screen ------------------------------------------------------------------
 draw_all() {
-  layout
+  layout; STALE=$(stale)
   box 0 0 "$W" "$H" WHITE
   draw_time
   if [ "$ORIENT" = portrait ]; then draw_weather; else draw_cards; fi
@@ -902,6 +936,7 @@ touch_loop() {
 # ---- Preview mode (used on the Mac to render the layout) -----------------------------
 if [ -n "$PREVIEW" ]; then
   apply_orientation; [ -n "$PREVIEW_WEATHER" ] && update_weather >&2
+  [ -n "$PREVIEW_AGE" ] && echo $(( $(date +%s) - PREVIEW_AGE )) > "$WEATHER_OK"   # pretend the weather is this old
   if [ -n "$PREVIEW_VIEW" ]; then draw_view "$PREVIEW_VIEW"; else draw_all; fi; refresh; exit 0
 fi
 
@@ -912,6 +947,7 @@ cleanup() {
   for p in $PIDS; do kill "$p" 2>/dev/null; done
   rm -f "$STOP" "$ROTFLAG" "$VIEWFLAG" "$VIEWCUR" "$CDMONTH"
   echo 3 > /sys/class/graphics/fb0/rotate 2>/dev/null
+  [ -f "$WIFIOFF" ] && wifi_on
   lipc-set-prop com.lab126.powerd preventScreenSaver 0
   start lab126_gui 2>/dev/null || /etc/init.d/framework start 2>/dev/null
   exit 0
@@ -1010,7 +1046,7 @@ while [ ! -f "$STOP" ]; do
       [ "$VIEW" = time ] && { draw_view time; refresh; }
     elif [ "$(date +%d)" != "$lastday" ] || [ $((n % FLASH_EVERY)) -eq 0 ]; then
       lastday=$(date +%d); draw_all; refresh flash
-    elif [ "$WEATHER" -nt "$DRAWN" ]; then
+    elif [ "$WEATHER" -nt "$DRAWN" ] || [ "$(stale)" != "$STALE" ]; then
       draw_all; refresh
     else
       draw_time; refresh_time

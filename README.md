@@ -144,7 +144,10 @@ Your orientation is remembered across restarts.
   create an empty file called `NOCLOCK` in its top-level folder, then restart. The clock
   won't autostart while that file exists.
 - **Weather says "Weather needs Wi-Fi":** turn airplane mode off and connect to Wi-Fi.
-  The clock checks again every 15 minutes.
+  The clock tries again within a few minutes.
+- **Weather says "Updated 3 h ago":** no weather has arrived for over an hour. After
+  three failed tries the clock turns Wi-Fi off and on, then again about once an hour
+  (never in airplane mode, or while the router still answers).
 - **Anything else:** connect by USB and look at `extensions/clock/clock.log`. It logs
   start-up, weather updates and every touch.
 
