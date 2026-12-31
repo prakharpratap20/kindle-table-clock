@@ -2,36 +2,33 @@
 
 Turn an old Kindle into an always-on e-ink desk clock: a big clock, the date, the
 current weather, air quality, and a month calendar. It starts by itself when the
-Kindle boots, works in all four orientations, and needs no app or account.
+Kindle boots, sits on its long side (landscape), and needs no app or account.
 
 <p align="center">
-  <img src="screenshots/portrait.png" width="300" alt="Portrait layout">
-  &nbsp;&nbsp;
-  <img src="screenshots/landscape.png" width="400" alt="Landscape layout">
+  <img src="screenshots/landscape.png" width="500" alt="The clock: time, date and calendar on the left, weather and air quality on the right">
 </p>
 <p align="center">
   <img src="screenshots/view-weather.png" width="400" alt="Full-screen weather view, opened by tapping the weather card">
-  <br><sub>Tap the weather card in landscape for the full-screen view</sub>
+  <br><sub>Tap the weather card for the full-screen view</sub>
 </p>
 
 - **Clock**: large digits, 12-hour (with AM/PM) or 24-hour.
-- **Weather**: temperature, conditions (with a symbol in landscape), today's high/low and humidity, from
+- **Weather**: temperature, conditions (with a symbol), today's high/low and humidity, from
   [Open-Meteo](https://open-meteo.com) (free, no API key).
 - **Air quality**: AQI on the US (EPA) or Indian (CPCB) scale, plus PM2.5.
 - **Calendar**: the current month with today highlighted.
 - **Holidays** (optional): a dot under each public holiday and a line for the next
   one ("Diwali · Fri 29 Oct · in 5 days"). An Indian list is included; any list is
   a plain text file.
-- **Countdown** (optional, landscape): set `MIDDLE_CARD=countdown` to swap the air
+- **Countdown** (optional): set `MIDDLE_CARD=countdown` to swap the air
   quality card for the days left until a day you choose. Tap the card to pick the day
   on a calendar (arrows step through the months); it is remembered across restarts.
-- **Tap a section** (landscape) to see it full screen with more detail: the time
+- **Tap a section** to see it full screen with more detail: the time
   (week, day of the year, sunrise and sunset), the month with holiday names, the
   weather (next 12 hours and 3 days), air quality (both pollutants and a 24-hour
   chart) or the upcoming holidays. Any tap goes back; the other views also go back by
   themselves after 45 seconds, while the big clock stays until you tap.
-- **Long press** anywhere to rotate the screen a quarter turn; press the **power
-  button** to exit back to the normal Kindle (three quick taps on Kindles where the
+- Press the **power button** to exit back to the normal Kindle (three quick taps on Kindles where the
   clock can't find the power button).
 - **Watchdog**: if the clock crashes or freezes it is restarted within about a minute;
   after repeated failures the normal Kindle screen comes back instead of a stuck one.
@@ -129,12 +126,9 @@ lasts about a day without power.
 
 | To… | Do this |
 |---|---|
-| See more about a section | Tap it (landscape only). Tap again anywhere to go back |
-| Rotate the screen | Press and hold anywhere for about a second (set `LONGPRESS=0` in `config.sh` to turn this off) |
+| See more about a section | Tap it. Tap again anywhere to go back |
 | Exit to the normal Kindle | Press the power button (on Kindles where the clock can't read it: tap three times, about a second apart) |
 | Get the clock back | Tap **Table Clock** in the Library, or restart the Kindle (if autostart is on), or KUAL → Table Clock → Start |
-
-Your orientation is remembered across restarts.
 
 ## Troubleshooting
 
@@ -167,9 +161,9 @@ KUAL → Table Clock → **Start clock automatically at boot: OFF**, then delete
   interface (`stop lab126_gui`), keeps the screen awake, and draws everything with
   [FBInk](https://github.com/NiLuJe/FBInk) (installed by the jailbreak in
   `/mnt/us/libkh/bin/fbink`). On exit it starts the Kindle interface again.
-- Touch is read directly from the touchscreen's input device (`/dev/input/event*`);
-  press length comes from the event timestamps.
-- Rotation writes to `/sys/class/graphics/fb0/rotate`.
+- Touch is read directly from the touchscreen's input device (`/dev/input/event*`).
+- The screen is turned to landscape through `/sys/class/graphics/fb0/rotate`, and back
+  upright on exit.
 - Weather and air quality come from Open-Meteo over plain HTTP, which avoids TLS
   problems with the Kindle's old certificates. The Indian AQI is computed on the
   Kindle from 24-hour PM2.5 and PM10 averages using the CPCB breakpoints.
@@ -215,13 +209,12 @@ You can preview the layout on a computer, without a Kindle:
 
 ```sh
 pip install pillow
-tools/preview.sh 3 portrait.png    # rotation: 3 portrait, 0 landscape, 1/2 flipped
+tools/preview.sh clock.png
 ```
 
 This runs the real `clock.sh` with a stand-in for FBInk that records every drawing call,
 then draws them with Pillow. Sizes and positions are in the `layout()` function of
-`clock/bin/clock.sh`. The layout re-centres itself vertically for 4, 5 or 6 calendar
-rows. If you change the calendar's text size, regenerate the "today" highlight images
+`clock/bin/clock.sh`. The dates are sized to fit months of 4, 5 or 6 calendar rows. If you change the calendar's text size, regenerate the "today" highlight images
 with `python3 tools/make_today_images.py`.
 
 ## Tests

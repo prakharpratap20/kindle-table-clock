@@ -49,16 +49,14 @@ class Calendar(ClockTest):
     def test_every_month_fits_and_has_its_today_image(self):
         for y, m in ((2026, 12), (2027, 1), (2027, 2), (2027, 5), (2027, 8)):    # 4, 5 and 6 rows
             for ws in ("sun", "mon"):
-                for rot in (2, 3):
-                    with self.subTest(y=y, m=m, ws=ws, rot=rot):
-                        w, h = (1448, 1072) if rot == 2 else (1072, 1448)
-                        calls = self.draw("draw_calendar", rot, f"{y}-{m:02d}-15 10:00", f"WEEK_START={ws}; HOLIDAYS=india")
-                        for c in calls:
-                            if c.kind == "image": self.assertTrue(os.path.exists(c.file), c.file)
-                            if c.kind == "text": self.assertTrue(0 <= c.top < h and 0 <= c.left < w, c.args)
+                with self.subTest(y=y, m=m, ws=ws):
+                    calls = self.draw("draw_calendar", f"{y}-{m:02d}-15 10:00", f"WEEK_START={ws}; HOLIDAYS=india")
+                    for c in calls:
+                        if c.kind == "image": self.assertTrue(os.path.exists(c.file), c.file)
+                        if c.kind == "text": self.assertTrue(0 <= c.top < 1072 and 0 <= c.left < 1448, c.args)
 
     def test_all_today_images_exist(self):
-        for s in ("portrait", "landscape4", "landscape5", "landscape6"):
+        for s in ("landscape4", "landscape5", "landscape6"):
             for d in range(1, 29 if s == "landscape4" else 32):
                 self.assertTrue(os.path.exists(f"{CLOCK}/fonts/today/{s}-{d}.png"), (s, d))
 
@@ -179,14 +177,13 @@ class Weather(ClockTest):
 
     def test_below_zero_is_drawn(self):         # text starting with "-" would be an fbink option
         self.weather(T=-10, LO=-12, HI=-3)
-        for what, rot in (("draw_all", 2), ("draw_all", 3), ("draw_view weather", 2)):
-            calls = self.draw(what, rot)
+        for what in ("draw_all", "draw_view weather"):
+            calls = self.draw(what)
             self.assertTrue(any(t.startswith("−10°") for t in self.texts(calls)), what)
             self.assertFalse([t for t in self.texts(calls) if t.startswith("-")], what)
 
     def test_no_weather_yet(self):
         self.assertIn("Weather needs Wi-Fi", self.texts(self.draw("draw_cards")))
-        self.assertIn("Weather needs Wi-Fi", self.texts(self.draw("draw_weather", 3)))
         self.assertIn("Weather needs Wi-Fi", self.texts(self.draw("draw_view weather")))
 
     def test_age_label(self):
@@ -197,7 +194,6 @@ class Weather(ClockTest):
     def test_old_weather_is_labelled_everywhere(self):
         self.weather(age=11000)
         t = self.texts(self.draw()); self.assertIn("Updated 3 h ago", t); self.assertNotIn("Humidity 77%", t)
-        self.assertIn("H 20°  ·  L 6°  ·  Updated 3 h ago", self.texts(self.draw(rot=3)))
         self.assertIn("Updated 3 h ago", self.texts(self.draw("draw_view weather")))
         self.weather(); self.assertNotIn("Updated", " ".join(self.texts(self.draw())))
 
@@ -288,33 +284,32 @@ class Countdown(ClockTest):
 
 
 class Touch(ClockTest):
-    CONFIG = "AQI_SCALE=off; HOLIDAYS=india; MIDDLE_CARD=countdown; WEEK_START=mon; LONGPRESS=0"
+    CONFIG = "AQI_SCALE=off; HOLIDAYS=india; MIDDLE_CARD=countdown; WEEK_START=mon"
 
-    def tap(self, x, y, view="main", rot=2, held=100, config="", pre="POWERDEV=x; START=0"):
-        raw = (y, 1447 - x) if rot == 2 else (1071 - y, x)
-        self.put("tmp/tableclock.rot", str(rot)); self.put("tmp/tableclock.viewcur", view)
-        for f in ("view", "rotate", "stop"):
+    def tap(self, x, y, view="main", config="", pre="POWERDEV=x; START=0"):
+        self.put("tmp/tableclock.viewcur", view)
+        for f in ("view", "stop"):
             if os.path.exists(self.p("tmp/tableclock." + f)): os.remove(self.p("tmp/tableclock." + f))
-        self.out = self.sh(f"{pre}; on_tap {raw[0]} {raw[1]} {held}", config=config)
+        self.out = self.sh(f"{pre}; on_tap {y} {1447 - x}", config=config)
         return (self.get("tmp/tableclock.view") or "").strip()
 
     def test_sections_open_their_view(self):
-        for rot in (0, 2):
-            for x, y, v in ((400, 200, "time"), (400, 800, "calendar"), (1200, 150, "weather"), (1200, 500, "countdown"), (1200, 900, "holidays")):
-                self.assertEqual(self.tap(x, y, rot=rot), v)
+        for x, y, v in ((400, 200, "time"), (400, 800, "calendar"), (1200, 150, "weather"), (1200, 500, "countdown"), (1200, 900, "holidays")):
+            self.assertEqual(self.tap(x, y), v)
         self.assertEqual(self.tap(1200, 500, config="MIDDLE_CARD=aqi"), "aqi")
         self.assertEqual(self.tap(1200, 900, config="HOLIDAYS=off"), "")
 
     def test_any_tap_goes_back(self):
         for v in ("time", "weather", "calendar", "holidays", "aqi"): self.assertEqual(self.tap(700, 700, v), "main")
 
-    def test_no_views_in_portrait_or_just_after_start(self):
-        self.assertEqual(self.tap(400, 200, rot=3), "")
+    def test_taps_just_after_start_are_ignored(self):
         self.assertEqual(self.tap(400, 200, pre="POWERDEV=x; START=$(date +%s)"), "")
 
-    def test_long_press(self):
-        self.tap(400, 200, held=950, config="LONGPRESS=900"); self.assertIsNotNone(self.get("tmp/tableclock.rotate"))
-        self.assertEqual(self.tap(400, 200, held=950), "time"); self.assertIsNone(self.get("tmp/tableclock.rotate"))    # 0 = off
+    def test_holding_is_just_a_tap(self):
+        self.ev((0, 3, 57, 5), (0, 3, 53, 200), (0, 3, 54, 1047), (3000, 3, 57, -1))
+        self.put("tmp/tableclock.viewcur", "main")
+        out = self.sh('OD=1; POWERDEV=x; START=0; log() { echo "$*"; touch "$STOP"; }; touch_loop "$BOX/ev"')
+        self.assertIn("tap at 400,200 -> time", out); self.assertEqual(self.get("tmp/tableclock.view"), "time\n")
 
     def test_pick_a_day(self):
         self.put("tmp/tableclock.cdmonth", "2026")
@@ -329,9 +324,9 @@ class Touch(ClockTest):
         self.tap(100, 190, "countdown"); self.assertEqual(self.get("tmp/tableclock.cdmonth"), "2026 12\n")
 
     def test_three_taps_exit_without_a_power_button(self):
-        self.tap(1, 1, pre='START=0; on_tap 1 1 50; FAKE_NOW=$((FAKE_NOW+1)); on_tap 1 1 50; FAKE_NOW=$((FAKE_NOW+1))')
+        self.tap(1, 1, pre='START=0; on_tap 1 1; FAKE_NOW=$((FAKE_NOW+1)); on_tap 1 1; FAKE_NOW=$((FAKE_NOW+1))')
         self.assertIsNotNone(self.get("tmp/tableclock.stop"))
-        self.tap(1, 1, pre='START=0; on_tap 1 1 50; FAKE_NOW=$((FAKE_NOW+9))'); self.assertIsNone(self.get("tmp/tableclock.stop"))
+        self.tap(1, 1, pre='START=0; on_tap 1 1; FAKE_NOW=$((FAKE_NOW+9))'); self.assertIsNone(self.get("tmp/tableclock.stop"))
 
     def ev(self, *evs):     # input_event with 32-bit times: seconds, microseconds, type, code, value
         with open(self.p("ev"), "wb") as f:
@@ -339,8 +334,8 @@ class Touch(ClockTest):
 
     def test_touch_events(self):
         self.ev((0, 3, 57, 5), (0, 3, 53, 300), (0, 3, 54, 700), (0, 0, 0, 0), (240, 3, 57, -1))
-        out = self.sh('OD=1; on_tap() { echo "$1 $2 $3"; touch "$STOP"; }; touch_loop "$BOX/ev"')
-        self.assertEqual(out, "300 700 240")
+        out = self.sh('OD=1; on_tap() { echo "$1 $2"; touch "$STOP"; }; touch_loop "$BOX/ev"')
+        self.assertEqual(out, "300 700")
 
     def test_power_button(self):
         self.ev((0, 1, 116, 1), (90, 1, 116, 0))
@@ -352,11 +347,11 @@ class WholeScreen(ClockTest):
 
     def test_everything_stays_on_the_screen(self):
         self.weather(C=95, T=-10, HU=100, HI=38, LO=-12)
-        jobs = [("draw_all", r) for r in range(4)] + [("draw_view " + v, 2) for v in ("time", "weather", "calendar", "holidays", "countdown")]
-        for what, rot in jobs:
-            w, h = (1448, 1072) if rot in (0, 2) else (1072, 1448)
-            for c in self.draw(what, rot):
-                with self.subTest(what=what, rot=rot, call=c.args):
+        jobs = ["draw_all"] + ["draw_view " + v for v in ("time", "weather", "calendar", "holidays", "countdown")]
+        w, h = 1448, 1072
+        for what in jobs:
+            for c in self.draw(what):
+                with self.subTest(what=what, call=c.args):
                     if c.kind == "box": self.assertTrue(0 <= c.left and c.left + c.width <= w and 0 <= c.top and c.top + c.height <= h)
                     if c.kind == "text": self.assertTrue(0 <= c.top < h and 0 <= c.left < w and c.px > 20)
                     if c.kind == "image": self.assertTrue(os.path.exists(c.file) and c.x >= 0 and c.y >= 0)

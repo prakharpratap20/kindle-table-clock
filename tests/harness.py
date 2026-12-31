@@ -130,11 +130,10 @@ class ClockTest(unittest.TestCase):
         self.put("tmp/tableclock/weather", "".join(f"{k}='{x}'\n" for k, x in v.items()))
         self.put("tmp/tableclock/weather_ok", str(epoch(self.NOW) - age))
 
-    def draw(self, what="draw_all", rot=2, now=None, config=""):
+    def draw(self, what="draw_all", now=None, config=""):
         """Run drawing code and return the fbink calls."""
         self.put("calls", "")
-        self.put("mnt/us/extensions/clock/rotation", str(rot))
-        self.sh(f"apply_orientation; layout; {what}", now, config)
+        self.sh(f"layout; {what}", now, config)
         self.assertEqual(self.err, "")
         return [Call(l.split("\037")[:-1]) for l in self.get("calls").splitlines()]
 

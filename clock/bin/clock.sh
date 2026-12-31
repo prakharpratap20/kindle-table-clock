@@ -10,16 +10,14 @@ AQI_SCALE=us                             # india | us | off
 H24=0                                    # 1 = 24-hour clock
 WEEK_START=sun                           # sun | mon: first column of the calendar
 HOLIDAYS=off                             # a list in holidays/ (e.g. india), or off
-MIDDLE_CARD=aqi                          # aqi | countdown: the middle card in landscape
+MIDDLE_CARD=aqi                          # aqi | countdown: the middle card
 SYNC_HOST=""                             # computer to fetch updates from (ip:port), or empty
 SYNC_KEY=""                              # shared secret that signs those updates
 SYNC_EVERY=60                            # seconds between update checks
 WEATHER_EVERY=900                        # seconds between weather checks
 FLASH_EVERY=30                           # full flashing refresh every N minutes
-LONGPRESS=900                            # ms a press must last to rotate (0 = never rotate)
 VIEW_TIMEOUT=45                          # seconds a full-screen view stays (not the big clock: it stays until tapped)
-# Framebuffer rotation: 3 = portrait (upright), 0 = landscape, 1 = portrait
-# upside down, 2 = landscape flipped. A long press steps 3 -> 0 -> 1 -> 2.
+ROT=2                                    # framebuffer rotation: landscape, Kindle turned a quarter turn (3 = upright)
 
 DIR=${DIR:-/tmp/tableclock}
 [ -f "$DIR/config.sh" ] && . "$DIR/config.sh"
@@ -33,7 +31,6 @@ REG=$DIR/fonts/Outfit-Regular.ttf
 MED=$DIR/fonts/Outfit-Medium.ttf
 SEMI=$DIR/fonts/Outfit-SemiBold.ttf
 STOP=/tmp/tableclock.stop
-ROTFLAG=/tmp/tableclock.rotate
 RESTART=/tmp/tableclock.restart
 VIEWFLAG=/tmp/tableclock.view            # touch -> main loop: the view to show next
 VIEWCUR=/tmp/tableclock.viewcur          # main loop -> touch: the view on screen now
@@ -48,7 +45,7 @@ PIDS=""
 log() { echo "$(date +%H:%M:%S) $*"; }
 
 # ---- Drawing primitives (all draw without refreshing; refresh() shows them) --
-W=1072; H=1448
+W=1448; H=1072                           # the screen, in landscape
 # txt FONT PX TOP LEFT RIGHT ALIGN(l|c) TEXT [white]
 txt() {
   _c=""; [ "$6" = c ] && _c=-m
@@ -67,60 +64,19 @@ refresh() { # refresh [flash] [top left width height]
 
 num() { _n=$1; while [ "${_n#0}" != "$_n" ] && [ ${#_n} -gt 1 ]; do _n=${_n#0}; done; echo "$_n"; }
 
-# ---- Orientation --------------------------------------------------------------
-ROT=3
-if [ -f "$SRC/rotation" ]; then ROT=$(cat "$SRC/rotation")
-elif [ "$(cat "$SRC/orientation" 2>/dev/null)" = landscape ]; then ROT=0; fi
-case "$ROT" in 0|1|2|3) ;; *) ROT=3;; esac
-[ -n "$PREVIEW_ROT" ] && ROT=$PREVIEW_ROT
-apply_orientation() {
-  case "$ROT" in 1|3) ORIENT=portrait; W=1072; H=1448;; *) ORIENT=landscape; W=1448; H=1072;; esac
-  [ -n "$PREVIEW" ] && return
-  echo "$ROT" > /tmp/tableclock.rot
-  echo "$ROT" > /sys/class/graphics/fb0/rotate 2>/dev/null || log "could not set rotation $ROT"
-  echo "$ROT" > "$SRC/rotation" 2>/dev/null
-  log "rotation $ROT $ORIENT (fb=$(cat /sys/class/graphics/fb0/rotate 2>/dev/null))"
-}
-
 # ---- Layout -------------------------------------------------------------------
 layout() {
-  # Calendar rows this month (4-6) decide how tall the content is.
+  # Left: time at the top, date, then the month (no header). Right: cards for
+  # weather, air quality and the next holiday, separated by thin lines.
+  LW=897; MG=56                                   # left column width, outer margin
+  TL=0; TR=$LW; TP=526; TTOP=0; DTOP=422; DPX=58  # time digits start 84 px down
+  CELL=109; CX=66; CDOW=519; CDPX=48; CROW=593
+  # Calendar rows this month (4-6) decide the size of the dates.
   _y=$(date +%Y); _m=$(num "$(date +%m)")
   ROWS=$(( ($(slot1 "$_y" "$_m") + $(mdays "$_y" "$_m") + 6) / 7 ))
-  TODAYSET=$ORIENT
-  if [ "$ORIENT" = portrait ]; then
-    TL=0; TR=$W; DPX=62; WPX=100; WDPX=46; CHPX=52; CDPX=40; CRH=80; CNPX=60; TODAY=72; HPX=40
-    CELL=140; CX=$(( (W - 7 * CELL) / 2 ))         # calendar, centred, full width
-    # Everything below the time hangs off the date line, which scales with the time
-    # digits. Content taller than the screen (6-row months, the holiday line) shrinks
-    # the digits until there is at least MARGIN above and below.
-    MARGIN=64; TP=540; [ "$ROWS" -ge 6 ] && CRH=72
-    while :; do
-      TTOP=0; DTOP=$(( TP * 440 / 540 ))
-      WTOP=$(( DTOP + 100 )); WDTOP=$(( DTOP + 215 )); ATOP=$(( DTOP + 272 ))
-      R1=$(( DTOP + 360 )); CHEAD=$(( DTOP + 395 )); CDOW=$(( DTOP + 470 )); CROW=$(( DTOP + 525 ))
-      HTOP=$(( CROW + ROWS * CRH + 22 ))
-      bot=$(( CROW + ROWS * CRH - (CRH - CNPX) / 2 - 14 ))
-      [ -f "$HOLFILE" ] && bot=$(( HTOP + HPX * 3 / 4 ))
-      top=$(( TTOP + TP * 166 / 1000 ))
-      over=$(( bot - top - (H - 2 * (TP * 166 / 1000)) ))
-      [ "$over" -le 0 ] && break
-      TP=$(( TP - (over * 1000 + 980) / 981 ))
-    done
-    d=$(( (H - (bot - top)) / 2 - top ))
-    for v in TTOP DTOP WTOP WDTOP ATOP R1 CHEAD CDOW CROW HTOP; do eval "$v=\$(( $v + d ))"; done
-  else
-    # Left: time at the top, date, then the month (no header). Right: cards for
-    # weather, air quality and the next holiday, separated by thin lines.
-    LW=897; MG=56                                   # left column width, outer margin
-    TL=0; TR=$LW; TP=526; TTOP=0; DTOP=422; DPX=58  # time digits start 84 px down
-    CELL=109; CX=66; CHPX=0; CDOW=519; CDPX=48; CROW=593
-    case $ROWS in 4) CRH=105; CNPX=74; TODAY=90;; 5) CRH=84; CNPX=60; TODAY=74;; *) CRH=70; CNPX=50; TODAY=62;; esac
-    TODAYSET=landscape$ROWS
-    KX=947; KW=445; KH=320                          # cards: left edge, width, height
-  fi
+  case $ROWS in 4) CRH=105; CNPX=74; TODAY=90;; 5) CRH=84; CNPX=60; TODAY=74;; *) CRH=70; CNPX=50; TODAY=62;; esac
+  KX=947; KW=445; KH=320                          # cards: left edge, width, height
 }
-center() { echo $(( TL + (TR - TL) / 2 )); }
 
 # ---- Time + date (AM/PM lives in the date line so the digits stay centred) -------
 draw_time() {
@@ -323,22 +279,6 @@ load_weather() {
   T=""; AQI=""; PM25=""; ID=""
   [ -f "$WEATHER" ] && . "$WEATHER"
 }
-draw_weather() {
-  load_weather
-  if [ -n "$T" ]; then
-    main="${T}°  $(condition "$C")"
-    det="H ${HI}°  ·  L ${LO}°  ·  Humidity ${HU}%"
-    [ -n "$STALE" ] && det="H ${HI}°  ·  L ${LO}°  ·  Updated $STALE"
-  else
-    main="--°"; det="Weather needs Wi-Fi"
-  fi
-  txt "$MED" "$WPX" "$WTOP" "$TL" $(( W - TR )) c "$main"
-  txt "$REG" "$WDPX" "$WDTOP" "$TL" $(( W - TR )) c "$det"
-  if [ -n "$AQI" ]; then
-    aqt="AQI $AQI  ·  $AQICAT"; [ -n "$PM25" ] && aqt="$aqt  ·  PM2.5 $PM25"
-    txt "$MED" "$WDPX" "$ATOP" "$TL" $(( W - TR )) c "$aqt"
-  fi
-}
 
 # ---- Calendar -------------------------------------------------------------------
 dow() { # day of week (0=Sun) for Y M D, Sakamoto's method
@@ -372,19 +312,9 @@ next_holiday() { # sets HNAME, HDAY ("Fri 25 Dec"), HIN (days away; empty if the
   HIN=$(( $(jdn "$hy" "$hm" "$hdd") - $(jdn "$Y" "$M" "$D") ))
   HDAY="$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$hy" "$hm" "$hdd") + 1 ))) $hdd $(echo "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec" | cut -d' ' -f"$hm")"
 }
-draw_holiday() {
-  if ! next_holiday; then t="Holiday list needs updating"
-  else
-    case $HIN in 0) t="Today  ·  $HNAME";; 1) t="Tomorrow  ·  $HNAME";;
-      *) t="$HNAME  ·  $HDAY  ·  in $HIN days";; esac
-  fi
-  txt "$MED" "$HPX" "$HTOP" "$CX" $(( W - CX - CELL * 7 )) c "$t"
-}
-
 draw_calendar() {
   Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
   cw=$(( CELL * 7 ))
-  [ "$CHPX" -gt 0 ] && txt "$SEMI" "$CHPX" "$CHEAD" "$CX" $(( W - CX - cw )) c "$(date +'%B %Y' | tr a-z A-Z)"
   i=0
   [ "$WEEK_START" = mon ] && days="M T W T F S S" || days="S M T W T F S"
   for n in $days; do
@@ -400,7 +330,7 @@ draw_calendar() {
     ty=$(( y + (CRH - px) / 2 ))
     if [ $d -eq "$D" ]; then
       s=$TODAY
-      img "$DIR/fonts/today/$TODAYSET-$d.png" $(( x + (CELL - s) / 2 )) $(( y + (CRH - s) / 2 ))
+      img "$DIR/fonts/today/landscape$ROWS-$d.png" $(( x + (CELL - s) / 2 )) $(( y + (CRH - s) / 2 ))
     else
       txt "$REG" "$px" "$ty" "$x" $(( W - x - CELL )) c "$d"
       [ -f "$HOLFILE" ] && is_holiday "$Y" "$M" "$d" &&
@@ -408,7 +338,6 @@ draw_calendar() {
     fi
     d=$((d + 1)); slot=$((slot + 1))
   done
-  [ -f "$HOLFILE" ] && [ "$ORIENT" = portrait ] && draw_holiday
 }
 
 # ---- Text widths (the Kindle can't measure text, so: advance widths per 1000 px) ----
@@ -429,7 +358,7 @@ fitpx() { # fitpx MED|REG PX MAXW TEXT -> PX, or smaller so the text fits in MAX
   _p=$(( $3 * 1000 / _w )); [ "$_p" -lt "$2" ] && echo "$_p" || echo "$2"
 }
 
-# ---- Landscape cards: weather (with today's range), air quality, next holiday ------
+# ---- Cards: weather (with today's range), air quality, next holiday ------
 card_lines() { # card_lines Y0 BIGFONT BIGPX BIGTEXT LINE1 LINE2: three left-aligned lines, centred in the card
   _p=$(fitpx MED "$3" "$KW" "$4")
   _a=60; _b=50                                    # text px of the two small lines
@@ -510,7 +439,7 @@ draw_countdown() {
   card_lines "$y0" "$MED" 140 "$big" "$cday" "$sub"
 }
 
-# ---- Full-screen views: tap a section of the landscape screen to see more ----------
+# ---- Full-screen views: tap a section of the screen to see more ----------
 # Each view fills the screen; any tap (or VIEW_TIMEOUT seconds) brings the clock back.
 VW_M=56                                            # outer margin of the views
 rtxt() { # rtxt FONT MED|REG PX TOP RIGHT-EDGE TEXT: right-aligned text
@@ -840,7 +769,7 @@ draw_view() { # draw_view NAME: one of the full-screen views
     holidays) view_holidays;; calendar) view_calendar;; countdown) view_countdown;;
   esac
 }
-section_at() { # section_at X Y -> which part of the landscape screen is there
+section_at() { # section_at X Y -> which part of the screen is there
   if [ "$1" -lt "$LW" ]; then
     if [ "$2" -lt $(( CDOW - 20 )) ]; then echo time; else echo calendar; fi
   elif [ "$2" -lt $(( MG + KH )) ]; then echo weather
@@ -855,7 +784,7 @@ draw_all() {
   layout; STALE=$(stale)
   box 0 0 "$W" "$H" WHITE
   draw_time
-  if [ "$ORIENT" = portrait ]; then draw_weather; else draw_cards; fi
+  draw_cards
   draw_calendar
   touch "$DRAWN"
 }
@@ -864,22 +793,14 @@ draw_all() {
 readev() { # print "type code value" for one 16-byte input_event from fd 3
   if [ "$OD" = 1 ]; then set -- $(dd bs=16 count=1 <&3 2>/dev/null | od -An -tu2)
   else set -- $(dd bs=16 count=1 <&3 2>/dev/null | hexdump -v -e '8/2 "%u " "\n"'); fi
-  # type code value, then time in ms (seconds kept mod 100000 to fit 32-bit maths)
-  [ $# -ge 8 ] && echo "$5 $6 $7 $(( ($1 + $2 * 65536) % 100000 * 1000 + ($3 + $4 * 65536) / 1000 ))"  2>/dev/null   # quiet if the clock that started us is gone
+  [ $# -ge 8 ] && echo "$5 $6 $7" 2>/dev/null   # quiet if the clock that started us is gone
 }
-on_tap() { # $1,$2 raw touch position, $3 press duration in ms
-  tx=$1; ty=$2; held=$3
-  log "touch raw=$tx,$ty held=${held}ms"
-  if [ "$LONGPRESS" -gt 0 ] && [ "$held" -ge "$LONGPRESS" ]; then   # long press anywhere -> rotate
-    touch "$ROTFLAG"; seen=""; return
-  fi
+on_tap() { # $1,$2 raw touch position
+  tx=$1; ty=$2
+  log "touch raw=$tx,$ty"
   if [ -n "$POWERDEV" ]; then             # the power button exits, so taps open views
     now=$(date +%s); [ $((now - START)) -ge 3 ] || return
-    case "$(cat /tmp/tableclock.rot 2>/dev/null)" in   # raw touch is in upright-portrait pixels
-      0) sx=$ty; sy=$(( 1071 - tx ));;
-      2) sx=$(( 1447 - ty )); sy=$tx;;
-      *) return;;                         # views are landscape only
-    esac
+    sx=$(( 1447 - ty )); sy=$tx           # raw touch is in upright-portrait pixels
     cur=$(cat "$VIEWCUR" 2>/dev/null)
     if [ "$cur" = countdown ]; then        # the picker: step months, or pick a day
       cd_geom; set -- $(cd_hit "$sx" "$sy")
@@ -898,7 +819,7 @@ on_tap() { # $1,$2 raw touch position, $3 press duration in ms
       esac
     elif [ "$cur" != main ]; then v=main
     else
-      ORIENT=landscape; W=1448; H=1072; layout; v=$(section_at "$sx" "$sy")
+      layout; v=$(section_at "$sx" "$sy")
       if [ "$v" = countdown ]; then        # open the picker on the months of the chosen year (or this one)
         if countdown; then echo "$CY" > "$CDMONTH"; else rm -f "$CDMONTH"; fi
       fi
@@ -927,14 +848,14 @@ power_loop() { # a press of the power button (KEY_POWER, released) exits the clo
 }
 touch_loop() {
   exec 3< "$1"
-  tx=0; ty=0; down=0; t0=0; seen=""
+  tx=0; ty=0; down=0; seen=""
   while [ ! -f "$STOP" ]; do
     ev=$(readev) || continue
     [ -n "$ev" ] || { sleep 1; continue; }
     set -- $ev
     if [ $down = 0 ]; then
       case "$1:$2:$3" in 1:330:0|3:57:65535) ;;            # release events: not a press
-        3:53:*|3:0:*|3:54:*|3:1:*|1:330:*|3:57:*) down=1; t0=$4;; esac
+        3:53:*|3:0:*|3:54:*|3:1:*|1:330:*|3:57:*) down=1;; esac
     fi
     case "$1:$2" in
       3:53|3:0) tx=$3;;
@@ -942,8 +863,7 @@ touch_loop() {
       1:330|3:57)
         if { [ "$1:$2" = 1:330 ] && [ "$3" = 0 ]; } || { [ "$1:$2" = 3:57 ] && [ "$3" = 65535 ]; }; then
           if [ $down = 1 ]; then
-            held=$(( $4 - t0 )); [ $held -lt 0 ] && held=0
-            on_tap $tx $ty $held; down=0
+            on_tap $tx $ty; down=0
           fi
         fi;;
     esac
@@ -952,7 +872,7 @@ touch_loop() {
 
 # ---- Preview mode (used on the Mac to render the layout) -----------------------------
 if [ -n "$PREVIEW" ]; then
-  apply_orientation; [ -n "$PREVIEW_WEATHER" ] && update_weather >&2
+  [ -n "$PREVIEW_WEATHER" ] && update_weather >&2
   [ -n "$PREVIEW_SET" ] && echo "$PREVIEW_SET" >> "$WEATHER"   # e.g. "C=61 T=-10"
   [ -n "$PREVIEW_AGE" ] && echo $(( $(date +%s) - PREVIEW_AGE )) > "$WEATHER_OK"   # pretend the weather is this old
   if [ -n "$PREVIEW_VIEW" ]; then draw_view "$PREVIEW_VIEW"; else draw_all; fi; refresh; exit 0
@@ -963,8 +883,8 @@ cleanup() {
   log "stopping"
   touch /tmp/tableclock.exited   # tells the watchdog this was on purpose
   for p in $PIDS; do kill "$p" 2>/dev/null; done
-  rm -f "$STOP" "$ROTFLAG" "$VIEWFLAG" "$VIEWCUR" "$CDMONTH"
-  echo 3 > /sys/class/graphics/fb0/rotate 2>/dev/null
+  rm -f "$STOP" "$VIEWFLAG" "$VIEWCUR" "$CDMONTH"
+  echo 3 > /sys/class/graphics/fb0/rotate 2>/dev/null   # upright again for the Kindle UI
   [ -f "$WIFIOFF" ] && wifi_on
   lipc-set-prop com.lab126.powerd preventScreenSaver 0
   start lab126_gui 2>/dev/null || /etc/init.d/framework start 2>/dev/null
@@ -974,7 +894,7 @@ cleanup() {
 log "start"
 echo $$ > /tmp/tableclock.pid
 date +%s > /tmp/tableclock.alive.$$ && mv /tmp/tableclock.alive.$$ /tmp/tableclock.alive   # heartbeat for bin/watchdog.sh
-rm -f "$STOP" "$ROTFLAG" "$RESTART" "$VIEWFLAG"
+rm -f "$STOP" "$RESTART" "$VIEWFLAG"
 VIEW=main; echo main > "$VIEWCUR"
 
 # At boot, let the Kindle UI finish loading first (its loading bar would draw
@@ -1023,7 +943,8 @@ weather_loop & PIDS="$PIDS $!"
 [ -n "$SYNC_HOST" ] && [ -n "$SYNC_KEY" ] && { sync_loop & PIDS="$PIDS $!"; }
 echo $PIDS > /tmp/tableclock.pids
 
-apply_orientation
+echo "$ROT" > /sys/class/graphics/fb0/rotate 2>/dev/null || log "could not set rotation $ROT"
+log "rotation $ROT (fb=$(cat /sys/class/graphics/fb0/rotate 2>/dev/null))"
 sleep 2   # give the first weather fetch a moment
 draw_all; refresh flash
 lastmin=$(date +%H%M); lastday=$(date +%d); n=0
@@ -1032,12 +953,6 @@ while [ ! -f "$STOP" ]; do
     rm -f "$RESTART"; log "restarting with the update"
     for p in $PIDS; do kill "$p" 2>/dev/null; done
     sh "$SRC/bin/start.sh"; exit 0
-  fi
-  if [ -f "$ROTFLAG" ]; then
-    rm -f "$ROTFLAG"
-    ROT=$(( (ROT + 1) % 4 ))
-    VIEW=main; echo main > "$VIEWCUR"
-    apply_orientation; draw_all; refresh flash
   fi
   if [ -f "$VIEWFLAG" ]; then   # a tap: open a section full screen, or go back to the clock
     v=$(cat "$VIEWFLAG"); rm -f "$VIEWFLAG"
