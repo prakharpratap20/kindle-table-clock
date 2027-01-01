@@ -151,7 +151,7 @@ class WatchOver(ClockTest):
     END = '\nfor p in $PIDS; do kill $p; done 2>/dev/null'
 
     def test_a_dead_loop_is_started_again(self):
-        out = self.sh(self.LOOPS + 'start_helper weather; start_helper news; a=$P_weather; n=$P_news; kill -9 $a; wait $a 2>/dev/null; watch_over && echo fine\n'
+        out = self.sh(self.LOOPS + 'start_helper weather; start_helper news; a=$P_weather; n=$P_news; /bin/sleep 0.3; kill -9 $a; wait $a 2>/dev/null; watch_over && echo fine\n'
                       '[ $a != $P_weather ] && [ $n = $P_news ] && kill -0 $P_weather && echo new; [ "$(cat "$BOX/tmp/tableclock.pids")" = "$P_weather $P_news" ] && echo noted; /bin/sleep 0.2' + self.END)
         self.assertIn("weather has died; starting it again", out); self.assertEqual(out.splitlines()[-3:], ["fine", "new", "noted"]); self.assertEqual(self.get("runs"), "run\nrun\n")
 

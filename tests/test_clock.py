@@ -762,15 +762,33 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
                 w = int(self.sh(f'textw {"REG" if "Regular" in c.regular else "MED"} {c.px} "{c.text}"')); self.assertLessEqual(w, 1400)
                 if "-m" not in c.args: self.assertTrue(c.left >= 24 and c.left + w <= 1424, (c.left, w))
 
+    def read(self, at="", now=None):
+        f = self.p("tmp/tableclock.readat")
+        if at: self.put("tmp/tableclock.readat", at + "\n")
+        elif os.path.exists(f): os.remove(f)
+        c = self.draw("draw_view story", now); t = self.texts(c)
+        for x in c:
+            if x.kind == "text": self.assertTrue(0 <= x.top and x.top + x.px <= 1072 and 0 <= x.left < 1448, x.args)
+        return c, t, (self.get("tmp/tableclock.readnow") or "").split()
+
     def test_story(self):
-        time = [c.args for c in self.draw("draw_time")]
-        for line, want in (("B one|Sum B", ["B one", "Sum B"]), ("T one|", ["T one", "X gives no summary for this story."]), ("T two|" + self.LONG, ["T two"])):
-            self.put("tmp/tableclock.news", f"{epoch(self.NOW)}|X|{line}\n"); calls = self.draw("draw_view story"); t = self.texts(calls)
-            for x in want: self.assertIn(x, t)
-            self.assertEqual([c.args for c in calls][3:len(time) + 3], time)      # the time as on the main screen
-            for c in calls:
-                if c.kind == "text": self.assertTrue(0 <= c.top and c.top + c.px <= 1072 and 0 <= c.left < 1448, c.args)
-        self.assertEqual(" ".join(t).count("district"), 9)                               # all of a long summary
+        long = f"{epoch(self.NOW) - 7200}|X|A long one|" + " ".join(f"w{k:03d}" for k in range(160)); short = f"{epoch(self.NOW) - 60}|BBC Sport|Short one|Little to say."; bare = f"{epoch(self.NOW)}|Y|Only a headline|"
+        self.put("tmp/tableclock/news", "\n".join((short, long, bare)) + "\n"); self.put("tmp/tableclock.news", bare + "\n")
+        c, t, now = self.read(); self.assertEqual(now, ["3", "1", "1", "3"])              # opens the one that was on the screen
+        self.assertEqual(t, ["6:30", "Y", "just now", "Only a headline", "Previous", "Next"]); self.assertEqual([x.px for x in c if x.text == "Only a headline"], [141])
+        c, t, now = self.read("1 1"); self.assertEqual(now, ["1", "1", "1", "3"])
+        for x in ("BBC Sport", "1 min ago", "Short one", "Little to say.", "Next"): self.assertIn(x, t)
+        self.assertEqual([x.px for x in c if x.text == "Little to say."], [108])
+        words, k = [], 1                                                                  # a long one: large too, on more pages, no word lost
+        while True:
+            c, t, now = self.read(f"2 {k}"); pages = int(now[2]); self.assertEqual(now, ["2", str(k), str(pages), "3"]); self.assertEqual("A long one" in t, k == 1)
+            self.assertEqual({x.px for x in c if x.text and x.text.startswith("w")}, {84}); words += " ".join(x for x in t if x.startswith("w")).split()
+            self.assertIn("Next" if k == pages else "Read on", t); k += 1
+            if k > pages: break
+        self.assertGreater(pages, 1); self.assertEqual(words, [f"w{k:03d}" for k in range(160)])
+        self.put("tmp/tableclock/news", bare + "\n"); self.put("tmp/tableclock.news", f"{epoch(self.NOW)}|Clock|A message|Do this.\n")
+        self.assertIn("Do this.", self.read()[1]); self.put("tmp/tableclock/news", ""); self.assertIn("Only a headline", self.read("2 1")[1])       # the list stays as it was
+        self.put("tmp/tableclock.news", bare + "\n"); self.assertNotIn("Next", self.read()[1])           # nothing to turn to
 
     def test_without_news(self):
         self.assertIn("News needs Wi-Fi", self.texts(self.home())); self.assertIn("News needs Wi-Fi", self.texts(self.draw("draw_view story")))
@@ -807,6 +825,12 @@ class Touch(ClockTest):
         for x, y, v in ((400, 200, "time"), (400, 455, "calendar"), (400, 600, "matches"), (400, 800, "matches"), (1200, 800, "holidays"), (400, 980, "story"), (1200, 980, "story")): self.assertEqual(self.tap(x, y, **on), v)
         self.assertEqual(self.tap(400, 455), "calendar"); self.assertEqual(self.tap(400, 900, config="NEWS=toi"), "story")
         for x, y in ((400, 200), (400, 700), (1200, 600)): self.assertEqual(self.tap(x, y, "story", **on), "main")
+        # reading: "STORY PAGE PAGES STORIES" on the screen, then the button -> what comes next
+        for now, x, want in (("1 1 1 12", 1000, "2 1"), ("12 1 1 12", 1000, "1 1"), ("3 1 2 12", 1000, "3 2"), ("3 2 2 12", 1000, "4 1"), ("3 2 2 12", 300, "3 1"), ("3 1 2 12", 300, "2 1"), ("1 1 1 12", 300, "12 1")):
+            self.put("tmp/tableclock.readnow", now + "\n"); self.assertEqual(self.tap(x, 1010, "story", **on), "story"); self.assertEqual(self.get("tmp/tableclock.readat"), want + "\n", now)
+            self.assertEqual(self.tap(x, 900, "story", **on), "main")
+        self.put("tmp/tableclock.readnow", "1 1 1 1\n"); self.assertEqual(self.tap(1000, 1010, "story", **on), "main")        # no buttons
+        self.assertEqual(self.tap(400, 980, **on), "story"); self.assertIsNone(self.get("tmp/tableclock.readat"))              # opened anew
 
     def test_taps_just_after_start_are_ignored(self):
         self.assertEqual(self.tap(400, 200, pre="POWERDEV=x; START=$(date +%s)"), "")
@@ -908,7 +932,9 @@ class Frames(ClockTest):        # every section has a frame, and nothing is draw
                 if c.kind == "box": self.clear_of_corners((c.left, c.top, c.width, c.height), fr); self.assertTrue(fr[0] + 4 <= c.left and c.left + c.width <= fr[0] + fr[2] - 4 and fr[1] + 4 <= c.top and c.top + c.height <= fr[1] + fr[3] - 4, (what, c.args))
 
     def test_story(self):
-        self.put("tmp/tableclock.news", "1|BBC|Headline|" + "Word " * 99 + "\n"); self.assertEqual(self.check(self.draw("draw_view story", config="NEWS=toi; HOLIDAYS=india; AQI_SCALE=off")), 3)
+        self.put("tmp/tableclock.news", "1|BBC|Headline|" + "Word " * 9 + "\n"); self.assertEqual(self.check(self.draw("draw_view story", config="NEWS=toi; HOLIDAYS=india; AQI_SCALE=off")), 2)
+        self.put("tmp/tableclock.news", "1|BBC|Headline|" + "Word " * 150 + "\n")
+        for at in ("1 1", "1 2"): self.put("tmp/tableclock.readat", at); self.put("tmp/tableclock.reading", self.get("tmp/tableclock.news")); self.assertEqual(self.check(self.draw("draw_view story", config="NEWS=toi")), 4)
 
 
 class WholeScreen(ClockTest):
