@@ -187,7 +187,7 @@ KUAL → Table Clock → **Start clock automatically at boot: OFF**, then delete
 
 Set `NEWS="toi bbc"` in `config.sh` (the sources are listed there) to show a headline
 across the bottom, and another one every minute. Add `football` and `cricket` (the Indian team)
-for sports news. Tap a headline to read its summary in large text; the other stories follow, 10 seconds each (`SLIDE_EVERY`), until you tap. Also, tap the date for the calendar. The news is fetched every 30 minutes, straight from the
+for sports news. Tap a headline to read its summary in large text; the other stories follow, 15 seconds each (`SLIDE_EVERY`), and after one round, or a tap, the clock comes back. Also, tap the date for the calendar. The news is fetched every 30 minutes, straight from the
 sources' public RSS feeds (over HTTPS, so the Kindle's `curl` must support it).
 
 ## Football matches (optional)

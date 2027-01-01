@@ -790,12 +790,12 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
         self.assertIn("Do this.", self.read()[1]); self.put("tmp/tableclock/news", ""); self.assertIn("Only a headline", self.read("2 1")[1])       # the list stays as it was
         
     def test_slide_show(self):
-        line = lambda n, x="": f"{epoch(self.NOW)}|X|Story {n}|{x}\n"; self.put("tmp/tableclock.reading", line(1) + line(2, "Word " * 100) + line(3)); self.put("tmp/tableclock/news", line(7) + line(8))
-        seen = []
-        for k in range(6):
-            if k: self.sh(f"RSTORY={now[0]}; RPAGE={now[1]}; RPAGES={now[2]}; RSTORIES={now[3]}; next_slide")
-            c, t, now = self.read(self.get("tmp/tableclock.readat").strip() if k else "1 1"); seen.append(([x for x in t if x.startswith("Story")], now[1]))
-        self.assertEqual(seen, [(["Story 1"], "1"), (["Story 2"], "1"), ([], "2"), (["Story 3"], "1"), (["Story 7"], "1"), (["Story 8"], "1")])      # at the end: the news of now
+        line = lambda n, x="": f"{epoch(self.NOW)}|X|Story {n}|{x}\n"; news = line(1) + line(2, "Word " * 100) + line(3)
+        for shown, want in ((3, ["3 1", "1 1", "2 1", "2 2"]), (1, ["1 1", "2 1", "2 2", "3 1"]), (2, ["2 1", "2 2", "3 1", "1 1"])):      # once round, from the one that was tapped
+            self.put("tmp/tableclock/news", news); self.put("tmp/tableclock.news", news.splitlines()[shown - 1] + "\n"); self.read()
+            self.put("tmp/tableclock.readat", ""); seen = self.sh('layout; view_story; while :; do cat "$READAT"; next_slide || break; view_story; done').splitlines(); self.assertEqual(seen, want)
+        for one in (line(1), ""):
+            self.put("tmp/tableclock/news", one); self.put("tmp/tableclock.news", one); self.put("tmp/tableclock.readat", ""); self.assertEqual(self.sh("layout; view_story; next_slide || echo over"), "over")
 
     def test_without_news(self):
         self.assertIn("News needs Wi-Fi", self.texts(self.home())); self.assertIn("News needs Wi-Fi", self.texts(self.draw("draw_view story")))

@@ -20,7 +20,7 @@ MATCHES_EVERY=21600                      # seconds between fixture list checks (
 NEWS_EVERY=1800                          # seconds between news checks
 WEATHER_EVERY=900                        # seconds between weather checks
 FLASH_EVERY=30                           # full flashing refresh every N minutes
-SLIDE_EVERY=10                           # seconds each page of the news stays, when the news is open
+SLIDE_EVERY=15                           # seconds each page of the news stays, when the news is open
 VIEW_TIMEOUT=45                          # seconds a full-screen view stays (not the big clock: it stays until tapped)
 ROT=2                                    # framebuffer rotation: landscape, Kindle turned a quarter turn (3 = upright)
 
@@ -1622,7 +1622,7 @@ view_story() { # a story from the news in large text, if need be on more pages; 
   # RSTORY RPAGE RPAGES RSTORIES: what is on the screen
   if [ ! -s "$READAT" ]; then      # just opened: with the story (or message) that was on the screen
     x=$(cat "$NEWSSHOWN" 2>/dev/null); n=""; [ -n "$x" ] && n=$(grep -nxF -- "$x" "$NEWSFILE" 2>/dev/null | head -n 1 | cut -d: -f1)
-    { [ -z "$n" ] && [ -n "$x" ] && echo "$x"; cat "$NEWSFILE" 2>/dev/null; } > "$READING"; echo "${n:-1} 1" > "$READAT"
+    { [ -z "$n" ] && [ -n "$x" ] && echo "$x"; cat "$NEWSFILE" 2>/dev/null; } > "$READING"; RFIRST=${n:-1}; echo "$RFIRST 1" > "$READAT"
   fi
   read -r n k < "$READAT"; m=$(grep -c . "$READING")
   IFS='|' read -r RTIME RSRC t sum <<EOT
@@ -1664,10 +1664,9 @@ draw_reading() { # the top of that page: the time, the source, how old it is; dr
   txt "$BEBAS" 150 8 40 0 l "$x"; txt "$SEMI" 72 40 0 0 c "$RSRC"
   x=$(ago "$RTIME"); txt "$REG" 72 40 $(( 1408 - $(textw REG 72 "$x") )) 0 l "$x"; OVER=""
 }
-next_slide() { # the next page or story; after the last one start again, with the news of now
-  if [ "$RPAGE" -lt "$RPAGES" ]; then echo "$RSTORY $((RPAGE + 1))"
-  elif [ "$RSTORY" -lt "$RSTORIES" ]; then echo "$((RSTORY + 1)) 1"
-  else { trouble; cat "$NEWSFILE" 2>/dev/null; } > "$READING"; echo "1 1"; fi > "$READAT"
+next_slide() { # the next page or story; fails when all stories have been shown, from the one it began with (RFIRST)
+  if [ "$RPAGE" -lt "$RPAGES" ]; then echo "$RSTORY $((RPAGE + 1))" > "$READAT"; return; fi
+  [ "$RSTORIES" -gt 1 ] && _s=$(( RSTORY % RSTORIES + 1 )) && [ $_s != "$RFIRST" ] && echo "$_s 1" > "$READAT"
 }
 
 draw_view() { # draw_view NAME: one of the full-screen views
@@ -2001,10 +2000,13 @@ while [ ! -f "$STOP" ]; do
     [ "$x" = "$MPT" ] || { t0=$now; draw_view "$VIEW"; refresh; log "match page updated ($(( $(date +%s) - t0 )) s)"; };;
   esac
   if [ "$VIEW" = story ] && [ "$(date +%s)" -ge "${SLIDEAT:-0}" ]; then
-    SLIDEAT=$(( $(date +%s) + SLIDE_EVERY )); next_slide; draw_view story; SLIDES=$(( ${SLIDES:-0} + 1 ))
-    if [ $((SLIDES % 6)) -eq 0 ]; then refresh flash; else refresh; fi      # a flash now and then, against ghosts
+    SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
+    if next_slide; then
+      draw_view story; SLIDES=$(( ${SLIDES:-0} + 1 ))
+      if [ $((SLIDES % 6)) -eq 0 ]; then refresh flash; else refresh; fi      # a flash now and then, against ghosts
+    else echo main > "$VIEWFLAG"; log "news: all stories shown"; continue; fi
   fi
-  # Views go back by themselves after VIEW_TIMEOUT; the big clock and a story stay until tapped.
+  # Views go back by themselves after VIEW_TIMEOUT; the big clock stays until tapped, the news until all is shown.
   case "$VIEW" in story) VIEWAT=$(date +%s);; esac
   if [ "$VIEW" != main ] && [ "$VIEW" != time ] && [ $(( $(date +%s) - VIEWAT )) -ge "$VIEW_TIMEOUT" ]; then
     echo main > "$VIEWFLAG"; sleep 1; continue
