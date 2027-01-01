@@ -356,7 +356,7 @@ class Matches(ClockTest):
         src = self.moved(f"{CLOCK}/bin/clock.sh"); self.put("loop.sh", src[src.index('\nwhile [ ! -f "$STOP" ]; do') + 1:src.index("\ncleanup\n", src.index('\nwhile [ ! -f "$STOP" ]; do'))])
         start = src[src.index("\nlastmin=$(date") + 1:].split("\n")[0]
         self.stub("usleep", 'k=$(cat "$BOX/k" 2>/dev/null); k=$((k + 1)); echo $k > "$BOX/k"; [ $k -ge 8 ] && touch "$BOX/tmp/tableclock.stop"; /bin/sleep 0.1')
-        for v in ("match:77", "match:78", "league:eng.1", "matches", "calendar", "weather", "time"):
+        for v in ("match:77", "match:78", "league:eng.1", "matches", "calendar", "weather", "time", "news", "news:1"):
             self.put("k", "0"); self.put("calls", "")
             out = self.sh(f'STOP=$BOX/tmp/tableclock.stop; rm -f "$STOP"; layout; VIEW=main; PIDS=; {start}\nlastmin=x; echo {v} > "$VIEWFLAG"; . "$BOX/loop.sh"; wait; echo alive $((MINS))', "2026-12-31 06:31")
             self.assertTrue(out.endswith("alive 1"), (v, out, self.err)); self.assertEqual(self.err, "", v)
@@ -619,6 +619,67 @@ class Countdown(ClockTest):
         t = self.texts(self.draw("draw_view countdown")); self.assertIn("March 2027", t); self.assertIn("31", t)
 
 
+def rss(*items):      # (headline, pubDate[, summary])
+    return ("<?xml version='1.0'?><rss><channel><title>Feed</title><description>About</description>\n" + "\n".join(
+        f"<item>\n<title><![CDATA[{i[0]}]]></title><description><![CDATA[{i[2] if len(i) > 2 else ''}]]></description><link>http://x/?a=1&amp;b=2</link><pubDate>{i[1]}</pubDate></item>"
+        for i in items) + "</channel></rss>")
+
+
+class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
+    CONFIG = 'AQI_SCALE=off; HOLIDAYS=india; MIDDLE_CARD=countdown; NEWS="toi bbc"'
+    LONG = "Officials said the work would go on through the night in every district. " * 9
+
+    def feeds(self):
+        self.put("toi.xml", rss(("T one", "Thu, 31 Dec 2026 11:00:00 +0530"), ("T two", "Thu, 31 Dec 2026 08:30:00 +0530", self.LONG), ("T three", "Thu, 31 Dec 2026 05:30:00 +0530", "Sum 3")))
+        self.put("bbc.xml", rss(("B one", "Thu, 31 Dec 2026 06:10:00 GMT", "Sum B"), ("B two", "Wed, 30 Dec 2026 06:00:00 GMT"), ("B old", "Mon, 28 Dec 2026 06:00:00 GMT")))
+
+    def news(self): return [l.split("|") for l in (self.get("tmp/tableclock/news") or "").splitlines()]
+
+    def test_sources_take_turns_and_the_top_story_has_a_summary(self):
+        self.feeds(); self.assertEqual(self.sh("update_news && echo ok"), "ok")
+        self.assertEqual([x[2] for x in self.news()], ["B one", "T one", "T two", "B two", "T three"])      # "B old" is over 2 days old
+        self.assertEqual(self.news()[1][:2], [str(epoch("2026-12-31 05:30")), "Times of India"])
+        self.assertEqual(self.news()[0][:2], [str(epoch("2026-12-31 06:10")), "BBC"])
+
+    def test_text_is_cleaned(self):
+        for raw, want in (("A &amp; B", "A & B"), ("It\u2019s \u201cfine\u201d \u2013 ok", "It's \"fine\" - ok"), ("a|b\\c", "a b c"), ("<b>Bold</b>  x", "Bold x"),
+                          ("&amp;#39;Hi&amp;#39;", "'Hi'"), ("\u20b9500 crore", "Rs 500 crore"), ("Caf\u00e9 $(id) `id`", "Caf\u00e9 $(id) `id`")):
+            self.put("toi.xml", rss((raw, "Thu, 31 Dec 2026 11:00:00 +0530")))
+            self.assertEqual(self.sh("parse_news X < $BOX/toi.xml").split("|")[2], want)
+
+    def test_failed_source_keeps_its_stories(self):
+        self.feeds(); self.sh("update_news"); before = self.news()
+        os.remove(self.p("bbc.xml")); self.put("toi.xml", "<html>Error</html>")
+        self.assertIn("failed", self.sh("update_news && echo ok || echo failed")); self.assertEqual(self.news(), before)
+
+    def test_unchanged_news_does_not_trigger_a_redraw(self):
+        self.feeds(); self.sh("update_news"); os.utime(self.p("tmp/tableclock/news"), (1, 1)); self.sh("update_news")
+        self.assertEqual(os.path.getmtime(self.p("tmp/tableclock/news")), 1)
+
+    def test_button(self):
+        self.assertIn("news.png", self.images(self.draw("draw_all"))); self.assertNotIn("news.png", self.images(self.draw("draw_all", config="NEWS=off")))
+
+    def test_screens(self):
+        self.feeds(); self.sh("update_news"); time = [c for c in self.draw("draw_time") if c.kind == "text"]
+        for v, want in (("news", ["B one", "Sum B", "T one", "T two", "BBC  ·  20 min ago", "BBC  ·  1 day ago"]), ("news:1", ["B one", "Sum B"]),
+                        ("news:2", ["T one", "Times of India gives no summary for this story."]), ("news:3", ["T two"]), ("news:9", ["This story is gone"])):
+            calls = self.draw("draw_view " + v); t = self.texts(calls)
+            for x in want: self.assertIn(x, t, v)
+            self.assertEqual([c.args for c in calls if c.kind == "text"][:2], [c.args for c in time], v)        # the time as on the main screen
+            for c in calls:
+                if c.kind == "text": self.assertTrue(0 <= c.top and c.top + c.px <= 1072 and 0 <= c.left < 1448, (v, c.args))
+        self.assertEqual(" ".join(x for x in self.texts(self.draw("draw_view news:3")) if "fficials" in x or "district" in x).count("district"), 9)   # all of a long summary
+
+    def test_without_news(self):
+        self.assertIn("News needs Wi-Fi", self.texts(self.draw("draw_view news")))
+
+    def test_wrapping(self):
+        t = "More than 40 dead and dozens missing in Kashmir avalanche that buried village"
+        full = self.sh(f'wraps MED 44 445 9 "{t}"').splitlines(); self.assertEqual(" ".join(full), t)
+        for l in full: self.assertLessEqual(int(self.sh(f'textw MED 44 "{l}"')), 445)
+        cut = self.sh(f'wraps MED 44 445 2 "{t}"').splitlines(); self.assertEqual(len(cut), 2); self.assertTrue(cut[1].endswith("…"))
+
+
 class Touch(ClockTest):
     CONFIG = "AQI_SCALE=off; HOLIDAYS=india; MIDDLE_CARD=countdown; WEEK_START=mon"
 
@@ -637,6 +698,15 @@ class Touch(ClockTest):
 
     def test_any_tap_goes_back(self):
         for v in ("time", "weather", "calendar", "holidays", "aqi"): self.assertEqual(self.tap(700, 700, v), "main")
+
+    def test_news_taps(self):
+        on = dict(config="NEWS=toi"); self.put("tmp/tableclock.news", "1|a|b|\n" * 5)
+        self.assertEqual(self.tap(1350, 1000, **on), "news"); self.assertEqual(self.tap(1200, 900, **on), "holidays"); self.assertEqual(self.tap(1350, 1000), "holidays")
+        for x, y, v in ((400, 200, "main"), (400, 700, "news:1"), (1200, 60, "news:2"), (1200, 400, "news:3"), (1200, 600, "news:4"), (1200, 1000, "news:5")):
+            self.assertEqual(self.tap(x, y, "news", **on), v)
+        self.assertEqual(self.tap(700, 700, "news:3", **on), "news")
+        self.put("tmp/tableclock.news", "1|a|b|\n"); self.assertEqual(self.tap(1200, 600, "news", **on), "main")
+        self.put("tmp/tableclock.news", ""); self.assertEqual(self.tap(400, 700, "news", **on), "main")
 
     def test_taps_just_after_start_are_ignored(self):
         self.assertEqual(self.tap(400, 200, pre="POWERDEV=x; START=$(date +%s)"), "")

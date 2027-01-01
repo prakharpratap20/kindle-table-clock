@@ -12,10 +12,12 @@ WEEK_START=sun                           # sun | mon: first column of the calend
 HOLIDAYS=off                             # a list in holidays/ (e.g. india), or off
 MIDDLE_CARD=aqi                          # aqi | countdown: the middle card
 MATCHES=off                              # football leagues, most important first ("uefa.champions eng.1"), or off
+NEWS=off                                 # news sources, most important first ("toi bbc"; see news_source), or off
 SYNC_HOST=""                             # computer to fetch updates from (ip:port), or empty; searched for if it moves
 SYNC_KEY=""                              # shared secret that signs those updates
 SYNC_EVERY=60                            # seconds between update checks
 MATCHES_EVERY=21600                      # seconds between fixture list checks (every minute during a match)
+NEWS_EVERY=1800                          # seconds between news checks
 WEATHER_EVERY=900                        # seconds between weather checks
 FLASH_EVERY=30                           # full flashing refresh every N minutes
 VIEW_TIMEOUT=45                          # seconds a full-screen view stays (not the big clock: it stays until tapped)
@@ -51,6 +53,8 @@ RESULTS=21600                              # results stay until 6 h after kick-o
 ICONS=/tmp/tableclock.icons                # the leagues whose logo is on the screen: "of the upper match|of the lower match"
 SHOWN=/tmp/tableclock.matches              # the ids of the matches on the screen, the same way
 MPAGE=$DIR/match                           # + -ID: what the page of a match shows (see parse_match)
+NEWSFILE=$DIR/news                         # the stories, best first: "epoch|source|headline|summary"; + -SOURCE: those of one source
+NEWSSHOWN=/tmp/tableclock.news             # the stories on the news screen, the same way
 WEATHER_OK=$DIR/weather_ok               # time (epoch) of the last weather fetch that worked
 HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
 WIFIOFF=$SRC/wifi_off                    # exists while wifi_reconnect has Wi-Fi turned off
@@ -60,10 +64,10 @@ log() { echo "$(date +%H:%M:%S) $*"; }
 
 # ---- Drawing primitives (all draw without refreshing; refresh() shows them) --
 W=1448; H=1072                           # the screen, in landscape
-# txt FONT PX TOP LEFT RIGHT ALIGN(l|c) TEXT [white]
+# txt FONT PX TOP LEFT RIGHT ALIGN(l|c) TEXT [white|over]   (over: without the white box behind it)
 txt() {
   _c=""; [ "$6" = c ] && _c=-m
-  _w=""; [ "$8" = white ] && _w="-C WHITE -O"
+  _w=""; case "$8" in white) _w="-C WHITE -O";; over) _w=-O;; esac
   _s=$7; case "$_s" in -*) _s="−${_s#-}";; esac   # a leading "-" (-5°) would be read as an option
   "$FBINK" -q -b $_c $_w -t regular="$1",px=$2,top=$3,left=$4,right=$5 "$_s"
 }
@@ -89,6 +93,7 @@ layout() {
   _y=$(date +%Y); _m=$(num "$(date +%m)")
   ROWS=$(( ($(slot1 "$_y" "$_m") + $(mdays "$_y" "$_m") + 6) / 7 ))
   case $ROWS in 4) CRH=105; CNPX=74; TODAY=90;; 5) CRH=84; CNPX=60; TODAY=74;; *) CRH=70; CNPX=50; TODAY=62;; esac
+  NEWSY=962; NLINE=508; NROW=244                   # news: the button; on its screen, the line under the date, and a headline
   KX=947; KW=445; KH=320                          # cards: left edge, width, height
   # With matches on, only this week is shown (always at the 4-row size), then two matches below a line level with the cards'.
   if [ "$MATCHES" != off ]; then
@@ -103,7 +108,7 @@ draw_time() {
   mm=$(date +%M)
   T="$hh:$mm"
   box "$TTOP" "$TL" $(( TR - TL )) $(( DTOP + DPX - TTOP + 10 )) WHITE
-  txt "$BEBAS" "$TP" "$TTOP" "$TL" $(( W - TR )) c "$T"
+  txt "$BEBAS" "$TP" "$TTOP" "$TL" $(( W - TR )) c "$T" over   # its box would reach below the date
   # calendar symbol, then the date, centred together
   dl="$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"
   x=$(( TL + (TR - TL - DIC - 18 - $(textw SEMI "$DPX" "$dl")) / 2 ))
@@ -468,6 +473,68 @@ next_matches() {
     echo "$h v $a|$w|$t$tail"
   done
 }
+# ---- News (RSS feeds, over HTTPS) ------------------------------------------------------
+news_source() { # news_source NAME -> "URL Title"
+  case "$1" in
+    toi) echo "https://timesofindia.indiatimes.com/rssfeedstopstories.cms Times of India";;
+    bbc) echo "https://feeds.bbci.co.uk/news/world/asia/india/rss.xml BBC";;
+    bbcworld) echo "https://feeds.bbci.co.uk/news/world/rss.xml BBC";;
+    hindu) echo "https://www.thehindu.com/news/national/feeder/default.rss The Hindu";;
+    ie) echo "https://indianexpress.com/section/india/feed/ Indian Express";;
+  esac
+}
+parse_news() { # parse_news TITLE, RSS on stdin -> NEWSFILE lines, the first 12 stories
+  tr '\n\r\t' '   ' | LC_ALL=C awk -v src="$1" "$UTC_EPOCH"'
+    function tag(s, t,  i) {
+      i = index(s, "<" t ">"); if (!i) return ""; s = substr(s, i + length(t) + 2)
+      i = index(s, "</" t ">"); return i ? substr(s, 1, i - 1) : "" }
+    function clean(s) {
+      gsub(/<!\[CDATA\[|\]\]>/, "", s); gsub(/&amp;/, "\\&", s); gsub(/&lt;/, "<", s); gsub(/&gt;/, ">", s)
+      gsub(/<[^>]*>/, " ", s); gsub(/&quot;|&#34;|&ldquo;|&rdquo;|&#822[01];/, "\"", s)
+      gsub(/&apos;|&#0*39;|&#x27;|&lsquo;|&rsquo;|&#821[67];/, "\047", s); gsub(/&nbsp;|&#160;/, " ", s)
+      gsub(/&ndash;|&mdash;|&#821[12];/, "-", s); gsub(/&hellip;|&#8230;/, "...", s); gsub(/&#?[A-Za-z0-9]+;/, "", s)
+      # plain quotes and dashes: their widths are known (see textw)
+      gsub(/\342\200[\230\231]/, "\047", s); gsub(/\342\200[\234\235]/, "\"", s); gsub(/\342\200[\223\224]/, "-", s)
+      gsub(/\342\200\246/, "...", s); gsub(/\342\202\271/, "Rs ", s); gsub(/\302\240/, " ", s); gsub(/\342\200[\213-\217]/, "", s)
+      gsub(/[|\\]/, " ", s); gsub(/  +/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+    function when(s,  f, m, z) {     # "Fri, 01 Jan 2027 20:36:43 +0530" -> epoch
+      if (split(s, f, " ") < 5 || !(m = index("JanFebMarAprMayJunJulAugSepOctNovDec", f[3]))) return 0
+      z = (f[6] ~ /^[+-][0-9][0-9][0-9][0-9]$/) ? substr(f[6], 2, 2) * 3600 + substr(f[6], 4, 2) * 60 : 0
+      if (substr(f[6], 1, 1) == "-") z = -z
+      return ep(sprintf("%d-%02d-%02dT%s", f[4], (m + 2) / 3, f[2], f[5])) - z }
+    { all = all $0 }
+    END { n = split(all, e, /<item[ >]/)
+      for (i = 2; i <= n && k < 12; i++) {
+        t = clean(tag(e[i], "title")); d = when(clean(tag(e[i], "pubDate")))
+        if (t != "" && d) { printf "%d|%s|%s|%s\n", d, src, t, clean(tag(e[i], "description")); k++ } } }'
+}
+merge_news() { # the sources take turns; not older than 2 days; first a story with a summary, for the big place
+  set --; for n in $NEWS; do [ -s "$NEWSFILE-$n" ] && set -- "$@" "$NEWSFILE-$n"; done
+  [ $# -gt 0 ] || return 1
+  LC_ALL=C awk -F'|' -v now="$(date +%s)" '
+    FNR == 1 { f++ }
+    $1 + 172800 > now && !seen[$3]++ { a[f, ++c[f]] = $0; s[f, c[f]] = ($4 != ""); if (c[f] > m) m = c[f] }
+    END { for (i = 1; i <= m; i++) for (j = 1; j <= f; j++) if (i <= c[j]) { o[++n] = a[j, i]; if (!top && s[j, i]) top = n }
+          if (top) print o[top]
+          for (i = 1; i <= n && i <= 10; i++) if (i != top) print o[i] }' "$@" > "$NEWSFILE.tmp"
+  if cmp -s "$NEWSFILE.tmp" "$NEWSFILE"; then rm -f "$NEWSFILE.tmp"; else mv "$NEWSFILE.tmp" "$NEWSFILE"; fi
+}
+update_news() { # fails if a source did not answer; its last stories stay
+  miss=0
+  for n in $NEWS; do
+    u=$(news_source "$n"); [ -n "$u" ] || { log "news: unknown source $n"; continue; }
+    fetch "${u%% *}" 2>/dev/null | parse_news "${u#* }" > "$NEWSFILE.part"
+    if [ -s "$NEWSFILE.part" ]; then mv "$NEWSFILE.part" "$NEWSFILE-$n"; else miss=1; log "news: fetch failed ($n)"; fi
+  done
+  rm -f "$NEWSFILE.part"
+  merge_news; [ $miss = 0 ]
+}
+news_loop() {
+  while [ ! -f "$STOP" ]; do
+    if update_news; then sleep "$NEWS_EVERY"; else sleep 300; fi
+  done
+}
+
 # ---- Updates over Wi-Fi --------------------------------------------------------------
 # Every SYNC_EVERY seconds, ask SYNC_HOST (tools/sync-server.py on a computer) for its
 # version: sha256 of the bundle followed by SYNC_KEY. A new version is downloaded,
@@ -762,6 +829,28 @@ fitpx() { # fitpx MED|SEMI|REG PX MAXW TEXT -> PX, or smaller so the text fits i
   _p=$(( $3 * 1000 / _w )); [ "$_p" -lt "$2" ] && echo "$_p" || echo "$2"
 }
 
+wraps() { # wraps MED|SEMI|REG PX MAXW LINES TEXT -> at most LINES lines no wider than MAXW, "…" if cut
+  case $1 in MED) _t=$MED_W;; SEMI) _t=$SEMI_W;; *) _t=$REG_W;; esac
+  T="$5" LC_ALL=C awk -v px="$2" -v max="$3" -v lines="$4" -v t="$_t" 'BEGIN {
+    n = split(t, w, " "); a = " !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+    for (i = 1; i <= n; i++) W[substr(a, i, 1)] = w[i]
+    for (i = 128; i < 256; i++) W[sprintf("%c", i)] = (i < 192) ? 0 : 560     # other letters: about this wide
+    m = split(ENVIRON["T"], x, " "); k = 1
+    for (i = 1; i <= m; i++) {
+      if (l[k] != "" && width(l[k] " " x[i]) > max) k++
+      l[k] = (l[k] == "") ? x[i] : l[k] " " x[i] }
+    if (k > lines) { k = lines; while (width(l[k] "...") > max && sub(/ [^ ]*$/, "", l[k])) ; sub(/[ ,.:;-]+$/, "", l[k]); l[k] = l[k] "…" }
+    for (i = 1; i <= k; i++) print l[i] }
+    function width(s,  i, v) { for (i = 1; i <= length(s); i++) v += W[substr(s, i, 1)]; return v * px / 1000 }'
+}
+para() { # para FONT MED|SEMI|REG PX TOP LEFT MAXW LINES LINE-HEIGHT TEXT: a wrapped text; sets PY1, its end
+  _f=$1; _px=$3; _y=$4; _x=$5; _lh=$8; _ls=$(wraps "$2" "$3" "$6" "$7" "$9")
+  while IFS= read -r _w; do [ -n "$_w" ] && { txt "$_f" "$_px" "$_y" "$_x" 0 l "$_w"; _y=$(( _y + _lh )); }; done <<EOF
+$_ls
+EOF
+  PY1=$_y
+}
+
 # ---- Cards: weather (with today's range), air quality, next holiday ------
 card_lines() { # card_lines Y0 BIGFONT BIGPX BIGTEXT LINE1 LINE2: three left-aligned lines, centred in the card
   _p=$(fitpx MED "$3" "$KW" "$4")
@@ -817,6 +906,10 @@ draw_cards() {
     else
       card_lines $(( MG + 2 * KH )) "$MED" 104 "Holidays" "List needs updating" ""
     fi
+  fi
+  if [ "$NEWS" != off ]; then      # the news button, in the bottom right corner
+    img "$DIR/fonts/news.png" $(( KX + KW - 72 )) "$NEWSY"
+    rtxt "$MED" MED 44 $(( NEWSY + 10 )) $(( KX + KW - 88 )) "News"
   fi
 }
 
@@ -1376,6 +1469,56 @@ view_countdown() {
   done
 }
 
+# The news: the time stays as on the main screen, with the top story below it and four headlines on the right.
+ago() { # ago EPOCH -> "5 min ago"
+  _o=$(( ($(date +%s) - $1) / 60 ))
+  if [ $_o -lt 1 ]; then echo "just now"; elif [ $_o -lt 60 ]; then echo "$_o min ago"
+  elif [ $_o -lt 1440 ]; then echo "$((_o / 60)) h ago"; elif [ $_o -lt 2880 ]; then echo "1 day ago"; else echo "$((_o / 1440)) days ago"; fi
+}
+view_news() {
+  draw_time
+  head -n 5 "$NEWSFILE" 2>/dev/null > "$NEWSSHOWN"
+  if [ ! -s "$NEWSSHOWN" ]; then
+    box "$NLINE" "$MG" $(( W - 2 * MG )) 3 BLACK
+    txt "$MED" 72 700 0 0 c "News needs Wi-Fi"; return
+  fi
+  box "$NLINE" "$MG" $(( LW - 2 * MG )) 3 BLACK; box "$MG" "$LW" 3 $(( H - 2 * MG )) BLACK
+  i=0
+  while IFS='|' read -r e src t sum; do
+    if [ $i = 0 ]; then
+      para "$SEMI" SEMI 62 $(( NLINE + 22 )) "$MG" $(( LW - 2 * MG )) 3 66 "$t"
+      [ -n "$sum" ] && para "$REG" REG 46 $(( PY1 + 14 )) "$MG" $(( LW - 2 * MG )) $(( (946 - PY1) / 52 )) 52 "$sum"
+      txt "$REG" 40 972 "$MG" 0 l "$src  ·  $(ago "$e")"
+    else
+      y=$(( 52 + (i - 1) * NROW ))
+      [ $i -gt 1 ] && box $(( y - 10 )) "$KX" "$KW" 2 BLACK
+      para "$MED" MED 44 "$y" "$KX" "$KW" 4 46 "$t"
+      txt "$REG" 34 $(( y + 188 )) "$KX" 0 l "$src  ·  $(ago "$e")"
+    fi
+    i=$((i + 1))
+  done < "$NEWSSHOWN"
+}
+view_story() { # view_story N: one of the stories on the news screen, with its whole summary
+  draw_time
+  IFS='|' read -r e src t sum <<EOF
+$(sed -n "$(num "$1")p" "$NEWSSHOWN" 2>/dev/null)
+EOF
+  box "$NLINE" "$MG" $(( W - 2 * MG )) 3 BLACK
+  [ -n "$t" ] || { txt "$MED" 72 700 0 0 c "This story is gone"; return; }
+  box "$MG" "$LW" 3 $(( NLINE - MG - 28 )) BLACK
+  for p in 60 54 48 42; do [ "$(wraps SEMI $p "$KW" 99 "$t" | wc -l)" -le $(( 370 / (p + 4) )) ] && break; done
+  para "$SEMI" SEMI "$p" 50 "$KX" "$KW" $(( 370 / (p + 4) )) $(( p + 4 )) "$t"
+  x="$src  ·  $(ago "$e")"; txt "$REG" "$(fitpx REG 40 "$KW" "$x")" 434 "$KX" 0 l "$x"
+  [ -n "$sum" ] || sum="$src gives no summary for this story."
+  for p in 60 54 48 42; do [ "$(wraps REG $p $(( W - 2 * MG )) 99 "$sum" | wc -l)" -le $(( 480 / (p + 8) )) ] && break; done
+  para "$REG" REG "$p" $(( NLINE + 28 )) "$MG" $(( W - 2 * MG )) $(( 480 / (p + 8) )) $(( p + 8 )) "$sum"
+}
+news_at() { # news_at X Y -> what a tap on the news screen opens: a story, or the clock again
+  n=$(grep -c '' "$NEWSSHOWN" 2>/dev/null); i=0
+  if [ "$1" -ge "$LW" ]; then i=$(( $2 < 42 ? 2 : ($2 - 42) / NROW + 2 )); elif [ "$2" -ge "$NLINE" ]; then i=1; fi
+  if [ $i -gt 0 ] && [ $i -le "${n:-0}" ] && [ $i -le 5 ]; then echo "news:$i"; else echo main; fi
+}
+
 draw_view() { # draw_view NAME: one of the full-screen views
   layout
   box 0 0 "$W" "$H" WHITE
@@ -1384,10 +1527,12 @@ draw_view() { # draw_view NAME: one of the full-screen views
     holidays) view_holidays;; calendar) view_calendar;; matches) view_matches;; countdown) view_countdown;;
     league:*) view_league "${1#*:}";;
     match:*) view_match "${1#*:}";;
+    news) view_news;; news:*) view_story "${1#*:}";;
   esac
 }
 section_at() { # section_at X Y -> which part of the screen is there
-  if [ "$1" -lt "$LW" ]; then
+  if [ "$NEWS" != off ] && [ "$1" -ge $(( KX + KW - 220 )) ] && [ "$2" -ge $(( NEWSY - 30 )) ]; then echo news
+  elif [ "$1" -lt "$LW" ]; then
     if [ "$2" -lt $(( CDOW - 20 )) ]; then echo time
     elif [ "$MATCHES" != off ] && [ "$2" -ge "$MLINE" ]; then
       # a league's logo opens its table, a match its own page
@@ -1441,6 +1586,8 @@ on_tap() { # $1,$2 raw touch position
         none) v="";;
         *) v=main;;
       esac
+    elif [ "$cur" = news ]; then layout; v=$(news_at "$sx" "$sy")
+    elif [ "${cur%:*}" = news ]; then v=news      # from a story back to the headlines
     elif [ "$cur" != main ]; then v=main
     else
       layout; v=$(section_at "$sx" "$sy")
@@ -1501,6 +1648,7 @@ if [ -n "$PREVIEW" ]; then
   case "$PREVIEW_VIEW" in league:*) update_tables;; match:*) update_tables; update_match "${PREVIEW_VIEW#*:}";; esac
   [ -n "$PREVIEW_SET" ] && echo "$PREVIEW_SET" >> "$WEATHER"   # e.g. "C=61 T=-10"
   [ -n "$PREVIEW_AGE" ] && echo $(( $(date +%s) - PREVIEW_AGE )) > "$WEATHER_OK"   # pretend the weather is this old
+  case "$PREVIEW_VIEW" in news) update_news >&2;; news:*) update_news >&2; head -n 5 "$NEWSFILE" > "$NEWSSHOWN";; esac
   if [ -n "$PREVIEW_VIEW" ]; then draw_view "$PREVIEW_VIEW"; else draw_all; fi; refresh; exit 0
 fi
 
@@ -1567,6 +1715,7 @@ START=$(date +%s)
 [ -n "$POWERDEV" ] && { power_loop "$POWERDEV" & PIDS="$PIDS $!"; }
 weather_loop & PIDS="$PIDS $!"
 [ "$MATCHES" != off ] && { matches_loop & PIDS="$PIDS $!"; }
+[ "$NEWS" != off ] && { news_loop & PIDS="$PIDS $!"; }
 [ -n "$SYNC_HOST" ] && [ -n "$SYNC_KEY" ] && { sync_loop & PIDS="$PIDS $!"; }
 echo $PIDS > /tmp/tableclock.pids
 
@@ -1602,7 +1751,8 @@ while [ ! -f "$STOP" ]; do
     x=""; [ -f "$MPAGE-$MID" ] && read -r x < "$MPAGE-$MID"
     [ "$x" = "$MPT" ] || { t0=$now; draw_view "$VIEW"; refresh; log "match page updated ($(( $(date +%s) - t0 )) s)"; };;
   esac
-  # Views go back by themselves after VIEW_TIMEOUT; the big clock stays until tapped.
+  # Views go back by themselves after VIEW_TIMEOUT; the big clock and the news stay until tapped.
+  case "$VIEW" in news*) VIEWAT=$(date +%s);; esac
   if [ "$VIEW" != main ] && [ "$VIEW" != time ] && [ $(( $(date +%s) - VIEWAT )) -ge "$VIEW_TIMEOUT" ]; then
     echo main > "$VIEWFLAG"; sleep 1; continue
   fi
@@ -1615,7 +1765,12 @@ while [ ! -f "$STOP" ]; do
         for q in $PIDS; do kill "$q" 2>/dev/null; done; exit 1; }
     done
     if [ "$VIEW" != main ]; then
-      [ "$VIEW" = time ] && { draw_view time; refresh; }
+      case "$VIEW" in
+        time) draw_view time; refresh;;
+        news*)   # the time goes on; new headlines, and a full redraw now and then
+          if [ $((MINS % FLASH_EVERY)) -eq 0 ] || { [ "$VIEW" = news ] && [ "$NEWSFILE" -nt "$NEWSSHOWN" ]; }; then draw_view "$VIEW"; refresh flash
+          else draw_time; refresh_time; fi;;
+      esac
     elif [ "$(date +%d)" != "$lastday" ] || [ $((MINS % FLASH_EVERY)) -eq 0 ]; then
       lastday=$(date +%d); draw_all; refresh flash
     elif [ "$WEATHER" -nt "$DRAWN" ] || [ "$(stale)" != "$STALE" ]; then

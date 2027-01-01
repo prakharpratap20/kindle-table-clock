@@ -18,7 +18,7 @@ STUBS = {
     # canned answers: $BOX/forecast.json and $BOX/air.json; no file = no network
     "curl": 'for u; do :; done; echo "$u" >> "$BOX/urls"\n'
             'l=${u%/s[ct][oa][rn]*}; l=${l##*/}; [ "$l" = eng.1 ] && l= || l=$l-\n'
-            'case "$u" in *scoreboard?dates=*) cat "$BOX/${l}day-${u##*=}.json";; *scoreboard) cat "$BOX/${l}league.json";; */standings) cat "$BOX/${l}standings.json";; */summary*) cat "$BOX/summary-${u##*=}.json";;\n'
+            'case "$u" in *timesofindia*) cat "$BOX/toi.xml";; *bbci*) cat "$BOX/bbc.xml";; *scoreboard?dates=*) cat "$BOX/${l}day-${u##*=}.json";; *scoreboard) cat "$BOX/${l}league.json";; */standings) cat "$BOX/${l}standings.json";; */summary*) cat "$BOX/summary-${u##*=}.json";;\n'
             '*air-quality*) cat "$BOX/air.json";; *) cat "$BOX/forecast.json";; esac 2>/dev/null',
     "lipc-get-prop": 'case $2 in wirelessEnable) cat "$BOX/wifi";; cmState) cat "$BOX/state";; esac',
     "lipc-set-prop": 'echo "set $2=$3" >> "$BOX/lipc"; [ "$2" = wirelessEnable ] && echo "$3" > "$BOX/wifi"; exit 0',
