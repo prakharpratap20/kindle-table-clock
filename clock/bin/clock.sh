@@ -1109,10 +1109,10 @@ draw_cards() {
   [ $C3H -gt 0 ] && panel "$C3" "$FR" "$FRW" "$C3H"
   # weather: symbol and temperature, then low - high and humidity
   if [ -n "$T" ]; then
-    y=$(( 6 + (WH - 226) / 2 )); ic=$(icon "$C"); iw=0; [ -n "$ic" ] && iw=176        # the symbol (150) and the gap after it
+    y=$(( 6 + (WH - 226) / 2 )); ic=$(icon "$C"); iw=0; [ -n "$ic" ] && iw=168        # the symbol (156 x 154) and the gap after it
     p=$(fitpx MED 244 $(( KW - iw )) "${TD%.*}°"); [ "$p" -lt 244 ] && [ "$p" -gt 210 ] && p=210     # as text it must start below the top edge
     x=$(( KX + (KW - iw - $(textw MED "$p" "${TD%.*}°")) / 2 ))
-    [ -n "$ic" ] && img "$DIR/fonts/weather/$ic.png" "$x" $(( y - 7 ))
+    [ -n "$ic" ] && img "$DIR/fonts/weather/$ic.png" "$x" $(( y - 9 ))
     if [ "$p" = 244 ]; then draw_temp $(( y + 136 )) $(( x + iw )); else big_temp "$p" $(( y + 136 - p * 794 / 1000 )) $(( x + iw )); fi
     if [ -n "$STALE" ]; then t="Updated $STALE"; p=$(fitpx MED 80 "$KW" "$t"); txt "$MED" "$p" $(( y + 226 - p * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$t"
     else

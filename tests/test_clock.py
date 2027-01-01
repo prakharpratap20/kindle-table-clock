@@ -563,6 +563,9 @@ class Cricket(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
         self.assertIn("India 187/3", self.texts(self.draw("draw_view matches")))
 
 
+def drop_top(calls): return next(c.y for c in calls if c.kind == "image" and "drop" in c.file)      # where the line below the temperature begins
+
+
 class Weather(ClockTest):
     def saved(self):
         return dict(l.split("=", 1) for l in self.get("tmp/tableclock/weather").replace("'", "").splitlines())
@@ -601,7 +604,7 @@ class Weather(ClockTest):
             name, ic = l.split("|")
             self.assertNotEqual(name, "—", c)
             with open(f"{CLOCK}/fonts/weather/{ic}.png", "rb") as f:
-                self.assertEqual(struct.unpack(">II", f.read(24)[16:]), (150, 150))
+                self.assertEqual(struct.unpack(">II", f.read(24)[16:]), (156, 154))
         self.assertEqual(self.sh('icon 42; icon ""'), "")
 
     def test_sun_by_day_moon_by_night(self):
@@ -644,13 +647,16 @@ class Weather(ClockTest):
             else: big = by(lambda c: c.kind == "text" and c.px > 180)[0]; l, r, top = big.left, big.left + self.width(big), big.top
             ic = by(lambda c: c.kind == "image" and "/weather/" in c.file); right = max(r, dec.left + self.width(dec))
             left = ic[0].x if ic else l
-            if ic: self.assertLessEqual(ic[0].x + 150, l)
+            if ic: self.assertLessEqual(ic[0].x + 156 + 10, l); self.assertGreater(ic[0].y, 6 + 10); self.assertLess(ic[0].y + 154, drop_top(calls))
             self.assertGreaterEqual(left, 935); self.assertLessEqual(right, 1424 + 4); self.assertAlmostEqual((left + right) / 2, 1180, delta=6)
             dash, = by(lambda c: c.kind == "box" and c.width == 36); drop, = by(lambda c: c.kind == "image" and "drop" in c.file)
             lo, hi, hu = by(lambda c: c.kind == "text" and 40 <= c.px <= 80 and c.top > top + 60 and c is not dec)[:3]; self.assertTrue(hu.text.endswith("%"))
             self.assertGreaterEqual(lo.left, 935); self.assertLess(lo.left + self.width(lo), dash.left); self.assertLess(dash.left + 36, hi.left)
             self.assertLess(hi.left + self.width(hi), drop.x); self.assertLess(drop.x + 34, hu.left); self.assertLessEqual(hu.left + self.width(hu), 1424)
             self.assertAlmostEqual((lo.left + hu.left + self.width(hu)) / 2, 1180, delta=3)
+
+    def test_every_two_digit_temperature_is_large(self):
+        for t in range(10, 50): self.weather(T=t, TD=f"{t}.8", C=3); self.assertTrue([x for x in self.images(self.draw("draw_cards")) if x.startswith("temp/")], t)
 
     def test_temperature_is_not_rounded(self):
         for t, whole, dec in ((8.2, "8°", ".2"), (8.96, "9°", ".0"), (24.6, "24°", ".6"), (7, "7°", ".0"), (-0.4, "−0°", ".4"), (-10.4, "−10°", ".4"), (-0.01, "0°", ".0")):

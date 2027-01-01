@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Draw the weather symbols in clock/fonts/weather/ (needs Pillow).
 
-Black line art on white, SIZE px square, drawn in 120-unit coordinates.
+Black line art on white, drawn in 120-unit coordinates, then as large as it fits in W x H px.
 Usage: tools/make_weather_icons.py [output folder]
 """
 import math, os, sys
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
-SIZE, S, ST = 150, 8, 8          # final px, supersampling, stroke width
+W, H, S, ST = 156, 154, 8, 8      # final px, supersampling, stroke width
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "clock", "fonts", "weather")
 
@@ -47,7 +47,9 @@ class Icon:
         shape(6, 255); shape(0, 0); shape(-ST, 255)   # white gap to what is behind, outline, inside
 
     def save(self, name):
-        self.im.resize((SIZE, SIZE), Image.LANCZOS).save(os.path.join(OUT, name + ".png"))
+        i = self.im.crop(ImageOps.invert(self.im).getbbox()); k = min(W / i.width, H / i.height)
+        i = i.resize((round(i.width * k), round(i.height * k)), Image.LANCZOS)
+        o = Image.new("L", (W, H), 255); o.paste(i, ((W - i.width) // 2, (H - i.height) // 2)); o.save(os.path.join(OUT, name + ".png"))
 
 
 os.makedirs(OUT, exist_ok=True)
