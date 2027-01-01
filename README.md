@@ -22,8 +22,8 @@ Kindle boots, sits on its long side (landscape), and needs no app or account.
   one ("Diwali · Fri 29 Oct · in 5 days"). An Indian list is included; any list is
   a plain text file.
 - **Countdown** (optional): set `MIDDLE_CARD=countdown` to swap the air
-  quality card for the days left until a day you choose. Tap the card to pick the day
-  on a calendar (arrows step through the months); it is remembered across restarts.
+  quality card for the days left until a day you choose. Tap the card, then "Change the day", to pick it
+  on a calendar (arrows step through the months, the month's name shows the whole year); it is remembered across restarts.
 - **Tap a section** to see it full screen with more detail: the time
   (week, day of the year, sunrise and sunset, with a stopwatch and a timer), the month with holiday names, the
   weather (next 12 hours and 3 days), air quality (both pollutants and a 24-hour
@@ -292,6 +292,8 @@ touch, Wi-Fi reconnect, updates over Wi-Fi, start-up and the watchdog.
   [Outfit](https://github.com/Outfitio/Outfit-Fonts), both under the
   SIL Open Font License (licence texts in `clock/fonts`). The Outfit files here are
   static Regular, Medium and SemiBold instances of the variable font.
+- Most holiday symbols are from [Noto Emoji and Noto Sans Symbols](https://github.com/google/fonts), also under the
+  SIL Open Font License.
 
 ## License
 

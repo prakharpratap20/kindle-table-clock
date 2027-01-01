@@ -60,9 +60,11 @@ class Icon:
     def bolt(self, x, y): self.d.polygon(self.at(*((x + a, y + b) for a, b in ((10, 0), (-12, 25), (2, 25), (-8, 46), (20, 16), (6, 16), (16, 0)))), fill=0)
 
     def save(self, name):
-        i = self.im.crop(ImageOps.invert(self.im).getbbox()); k = min(W / i.width, H / i.height)
-        i = i.resize((round(i.width * k), round(i.height * k)), Image.LANCZOS)
-        o = Image.new("L", (W, H), 255); o.paste(i, ((W - i.width) // 2, (H - i.height) // 2)); o.save(os.path.join(OUT, name + ".png"))
+        cut = self.im.crop(ImageOps.invert(self.im).getbbox())
+        for folder, w, h in (("", W, H), ("-large", 300, 296), ("-small", 120, 118)):      # the main screen; the weather page
+            k = min(w / cut.width, h / cut.height); i = cut.resize((round(cut.width * k), round(cut.height * k)), Image.LANCZOS)
+            o = Image.new("L", (w, h), 255); o.paste(i, ((w - i.width) // 2, (h - i.height) // 2))
+            os.makedirs(OUT + folder, exist_ok=True); o.save(os.path.join(OUT + folder, name + ".png"))
 
 
 def behind(i, day):                         # the sun or the moon behind a cloud

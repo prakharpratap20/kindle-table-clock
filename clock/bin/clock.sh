@@ -201,7 +201,7 @@ hours() { echo "$1" | tr ',' '\n' | cut -c12-13 | tr '\n' ' '; }   # ISO times -
 avg() { echo "$1" | tr ',' '\n' | awk '$1 != "" && $1 != "null" { s += $1; n++ } END { if (n) printf "%.1f", s / n }'; }
 
 update_weather() {
-  url="http://api.open-meteo.com/v1/forecast?latitude=$LAT&longitude=$LON&current=temperature_2m,weather_code,relative_humidity_2m,apparent_temperature,wind_speed_10m,is_day&hourly=temperature_2m,precipitation_probability&forecast_hours=12&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset&forecast_days=4&timezone=auto"
+  url="http://api.open-meteo.com/v1/forecast?latitude=$LAT&longitude=$LON&current=temperature_2m,weather_code,relative_humidity_2m,apparent_temperature,wind_speed_10m,is_day&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=12&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset&forecast_days=4&timezone=auto"
   j=$(fetch "$url" 2>/dev/null)
   cur=${j#*\"current\":\{}; cur=${cur%%\}*}
   t=$(echo "$cur" | sed -n 's/.*"temperature_2m":\([-0-9.]*\).*/\1/p')
@@ -224,6 +224,7 @@ update_weather() {
     kv SS "$(nth "$(arr "$dy" sunset)" 1 | cut -c12-16 | tr -d :)"
     kv HH "$(hours "$(arr "$hr" time)")"; kv HT "$(rlist "$(arr "$hr" temperature_2m)")"
     kv HP "$(rlist "$(arr "$hr" precipitation_probability)")"
+    kv HC "$(rlist "$(arr "$hr" weather_code)")"
     kv DD "$(arr "$dy" time | tr ',' ' ')"; kv DHI "$(rlist "$dmax")"; kv DLO "$(rlist "$dmin")"
     kv DC "$(rlist "$(arr "$dy" weather_code)")"; kv DP "$(rlist "$(arr "$dy" precipitation_probability_max)")"
     if [ "$AQI_SCALE" != off ]; then
@@ -824,8 +825,8 @@ condition() { # long name, for the main line
     95|96|99) echo "Thunderstorm";; *) echo "—";;
   esac
 }
-icon() { # the symbol in fonts/weather/ for a weather code; sun or moon by today's sunrise and sunset
-  dn=day; now=$(date +%H%M)
+icon() { # icon CODE [HHMM]: the symbol in fonts/weather/ for a weather code, now or then; sun or moon by today's sunrise and sunset
+  dn=day; now=${2:-$(date +%H%M)}
   if [ -z "$SR" ] || [ -z "$SS" ] || [ "$SR" = "$SS" ]; then [ "$ID" = 0 ] && dn=night     # the sun stays up or down all day
   elif [ "$SR" -lt "$SS" ]; then { [ "$now" -lt "$SR" ] || [ "$now" -ge "$SS" ]; } && dn=night
   else [ "$now" -ge "$SS" ] && [ "$now" -lt "$SR" ] && dn=night; fi                        # sets after midnight
@@ -836,7 +837,7 @@ icon() { # the symbol in fonts/weather/ for a weather code; sun or moon by today
   esac
 }
 load_weather() {
-  T=""; TD=""; AQI=""; PM25=""; ID=""
+  T=""; TD=""; AQI=""; PM25=""; ID=""; HC=""
   [ -f "$WEATHER" ] && . "$WEATHER"
 }
 
@@ -1001,7 +1002,7 @@ textw() { # textw MED|SEMI|REG PX TEXT -> width in px (no kerning; close enough 
     n = split(t, w, " "); a = " !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     for (i = 1; i <= length(s); i++) { c = substr(s, i, 1)
       if (c == "°" || c == "\260") v += dg; else if (c == "·" || c == "\267") v += md
-      else if (c == "µ" || c == "\265") v += 470; else if (c == "³" || c == "\263") v += 300
+      else if (c == "−" || c == "\342") v += 470; else if (c == "µ" || c == "\265") v += 470; else if (c == "³" || c == "\263") v += 300
       else if ((j = index(a, c)) > 0) v += w[j] }
     printf "%d", v * px / 1000 + 0.5 }'
 }
@@ -1150,7 +1151,7 @@ draw_cards() {
     Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
     if next_holiday; then
       case $HIN in 0) w="Today";; 1) w="Tomorrow";; *) w="in $HIN days";; esac
-      card_lines "$C3" "$C3H" "$MED" 140 "$HNAME" "$HDAY" "$w" holiday
+      card_lines "$C3" "$C3H" "$MED" 140 "$HNAME" "$HDAY" "$w" "holidays/$(hol_icon "$HNAME")"
     else
       card_lines "$C3" "$C3H" "$MED" 140 "Holidays" "List needs updating" ""
     fi
@@ -1171,17 +1172,19 @@ countdown() { # sets CY CM CD (the day) and CIN (days away); fails if none is se
 draw_countdown() {
   if ! countdown; then card_lines "$C2" "$C2H" "$MED" 164 "Countdown" "Tap to pick a day" ""; return; fi
   cday="$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$CY" "$CM" "$CD") + 1 ))) $CD $(echo "$MONS" | cut -d' ' -f"$CM") $CY"
-  hn=""; [ -f "$HOLFILE" ] && hn=$(grep "^$(printf '%04d-%02d-%02d' "$CY" "$CM" "$CD") " "$HOLFILE" | head -1 | cut -d' ' -f2-)
   case $CIN in
     0) big="Today";; 1) big="1 day";; *) big="$CIN days";;
   esac
-  sub=$hn
+  cd_sub
+  card_lines "$C2" "$C2H" "$MED" 164 "$big" "$cday" "$sub"
+}
+cd_sub() { # sets sub, after countdown: the holiday it is, or the time in weeks
+  sub=""; [ -f "$HOLFILE" ] && sub=$(grep "^$(printf '%04d-%02d-%02d' "$CY" "$CM" "$CD") " "$HOLFILE" | head -1 | cut -d' ' -f2-)
   if [ -z "$sub" ] && [ "$CIN" -ge 7 ]; then
     wk=$(( CIN / 7 )); dd=$(( CIN % 7 ))
     sub="$wk week"; [ $wk -gt 1 ] && sub="${sub}s"
     [ $dd -gt 0 ] && { sub="$sub, $dd day"; [ $dd -gt 1 ] && sub="${sub}s"; }
   fi
-  card_lines "$C2" "$C2H" "$MED" 164 "$big" "$cday" "$sub"
 }
 
 # ---- Full-screen views: tap a section of the screen to see more ----------
@@ -1242,8 +1245,8 @@ timer_left() { # sets CT, after timer_state
   case $TS in on) _l=$(( (TV - NOWT + 9) / 10 )); [ $_l -ge 0 ] || _l=0;; off) _l=$(( (TV + 9) / 10 ));; *) _l=$(( TM * 60 ));; esac; count $_l
 }
 digits() { # digits FOLDER TOP TEXT [OLD]: large, centred; with OLD, of the same length, only what differs from it, shown at once
-  if [ "$1" = big ]; then _dw=248; _cw=117; else _dw=193; _cw=91; fi
-  _t=$3; _o=$4; _n=${#3}; _k=1; [ "$_n" -gt 5 ] && _k=2; _x=$(( (W - (_n - _k) * _dw - _k * _cw) / 2 ))
+  if [ "$1" = big ]; then _dw=248; _cw=117; elif [ "$1" = huge ]; then _dw=312; _cw=148; else _dw=193; _cw=91; fi
+  _t=$3; _o=$4; _n=${#3}; case $3 in *:*:*) _k=2;; *:*) _k=1;; *) _k=0;; esac; _x=$(( (W - (_n - _k) * _dw - _k * _cw) / 2 ))
   while [ -n "$_t" ]; do
     _c=${_t%"${_t#?}"}; _t=${_t#?}; _q=${_o%"${_o#?}"}; _o=${_o#?}; _w=$_dw; _f=$_c; [ "$_c" = : ] && { _w=$_cw; _f=colon; }
     if [ -z "$4" ]; then img "$DIR/fonts/$1/$_f.png" "$_x" "$2"
@@ -1375,58 +1378,58 @@ view_time() {
   fi
   tabs time
 }
+mid() { # mid MED|SEMI|REG PX Y LEFT WIDTH TEXT [l]: capitals centred on Y; smaller if need be; centred in WIDTH, or l = left
+  case $1 in MED) _f=$MED;; SEMI) _f=$SEMI;; *) _f=$REG;; esac
+  _p=$(fitpx "$1" "$2" "$5" "$6"); txt "$_f" "$_p" $(( $3 - _p * 516 / 1000 )) "$4" $(( W - $4 - $5 )) "${7:-c}" "$6"
+}
+minus() { case "$1" in -*) echo "−${1#-}";; *) echo "$1";; esac; }      # minus NUMBER: with a real minus sign
 view_weather() {
-  st=$(stale); view_title "Weather" "${st:+Updated $st}"
   load_weather
-  [ -n "$T" ] || { nodata "Weather needs Wi-Fi"; return; }
-  # now: temperature, condition, feels like, today's range; on the right four figures
-  big_temp 220 126 "$VW_M"; cx=$(( VW_M + tw + 40 )); cr=$(( 830 - cx ))
-  cond=$(condition "$C"); txt "$SEMI" "$(fitpx MED 76 "$cr" "$cond")" 166 "$cx" 0 l "$cond"
-  txt "$REG" "$(fitpx REG 54 "$cr" "Feels like ${FLD}°")" 262 "$cx" 0 l "Feels like ${FLD}°"
-  txt "$REG" "$(fitpx REG 54 "$cr" "High ${HID}°  ·  Low ${LOD}°")" 336 "$cx" 0 l "High ${HID}°  ·  Low ${LOD}°"
-  i=0
-  for s in "Humidity|${HU}%" "Wind|${WS} km/h" "Sunrise|$(hm "$SR")" "Sunset|$(hm "$SS")"; do
-    x=$(( 860 + (i % 2) * 280 )); y=$(( 150 + (i / 2) * 150 ))
-    txt "$REG" 44 "$y" "$x" 0 l "${s%%|*}"
-    txt "$MED" "$(fitpx MED 64 260 "${s#*|}")" $(( y + 52 )) "$x" 0 l "${s#*|}"
-    i=$((i + 1))
-  done
-  box 448 "$VW_M" $(( W - 2 * VW_M )) 2 BLACK
-  # next 12 hours: time, temperature, and a bar for the chance of rain
-  rain=0; for p in $HP; do [ "$p" != - ] && [ "$p" -gt 0 ] && rain=1; done
-  txt "$SEMI" 46 466 "$VW_M" 0 l "Next 12 hours"
-  [ $rain = 1 ] && rtxt "$REG" REG 42 470 $(( W - VW_M )) "Bars: chance of rain"
-  [ $rain = 0 ] && txt "$REG" 48 700 0 0 c "No rain expected in the next 12 hours"
-  cw=$(( (W - 2 * VW_M) / 12 ))
-  i=1
-  while [ $i -le 12 ]; do
-    h=$(word $i "$HH"); [ -n "$h" ] || break
-    x=$(( VW_M + (i - 1) * cw )); r=$(( W - x - cw ))
-    hl=$(hlabel "$h"); txt "$REG" "$(fitpx REG 40 $(( cw - 8 )) "$hl")" 540 "$x" "$r" c "$hl"
-    txt "$MED" 58 592 "$x" "$r" c "$(word $i "$HT")°"
-    if [ $rain = 1 ]; then
-      p=$(word $i "$HP"); [ "$p" = - ] && p=0
-      bh=$(( p * 90 / 100 )); [ $bh -lt 3 ] && bh=3
-      box $(( 772 - bh )) $(( x + cw / 2 - 18 )) 36 "$bh" BLACK
-      txt "$REG" 36 780 "$x" "$r" c "$p%"
-    fi
-    i=$((i + 1))
-  done
-  box 836 "$VW_M" $(( W - 2 * VW_M )) 2 BLACK
-  # next three days
-  dw=$(( (W - 2 * VW_M) / 3 ))
+  [ -n "$T" ] || { view_title "Weather"; nodata "Weather needs Wi-Fi"; return; }
+  OVER=-O; st=$(stale)
+  # now: the symbol and the temperature, and below them in words
+  panel 6 6 900 614; ic=$(icon "$C"); iw=0; [ -n "$ic" ] && iw=340
+  p=$(fitpx MED 320 $(( 840 - iw )) "${TD%.*}°"); x=$(( 6 + (900 - iw - $(textw MED "$p" "${TD%.*}°")) / 2 ))
+  [ -n "$ic" ] && img "$DIR/fonts/weather-large/$ic.png" "$x" 38
+  big_temp "$p" $(( 190 - p * 516 / 1000 )) $(( x + iw ))
+  mid SEMI 106 410 36 840 "$(condition "$C")"
+  if [ -n "$st" ]; then mid REG 78 492 36 840 "Updated $st"; else mid REG 78 492 36 840 "Feels like $(minus "$FLD")°"; fi
+  mid REG 78 570 36 840 "Low $(minus "$LOD")°  ·  High $(minus "$HID")°"
+  # the next three days
   i=2
   while [ $i -le 4 ]; do
     d=$(word $i "$DD"); [ -n "$d" ] || break
-    dy=$(num "$(echo "$d" | cut -c9-10)"); dm=$(num "$(echo "$d" | cut -c6-7)")
-    x=$(( VW_M + (i - 2) * dw ))
-    dn=$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$(echo "$d" | cut -c1-4)" "$dm" "$dy") + 1 )))
+    y=$(( 6 + (i - 2) * 208 )); panel "$y" 918 524 198
+    dn=$(echo "Sunday Monday Tuesday Wednesday Thursday Friday Saturday" | cut -d' ' -f$(( $(dow "${d%%-*}" "$(num "$(echo "$d" | cut -c6-7)")" "$(num "${d##*-}")") + 1 )))
     [ $i = 2 ] && dn=Tomorrow
-    txt "$SEMI" 52 852 "$x" 0 l "$dn  $(word $i "$DHI")° / $(word $i "$DLO")°"
-    ct="$(condition "$(word $i "$DC")")  ·  Rain $(word $i "$DP")%"
-    txt "$REG" "$(fitpx REG 44 $(( dw - 30 )) "$ct")" 930 "$x" 0 l "$ct"
+    ic=$(icon "$(word $i "$DC")" 1200); [ -n "$ic" ] && img "$DIR/fonts/weather-small/$ic.png" 938 $(( y + 40 ))
+    mid SEMI 68 $(( y + 56 )) 1080 340 "$dn" l
+    mid MED 70 $(( y + 138 )) 1080 196 "$(minus "$(word $i "$DHI")")° / $(minus "$(word $i "$DLO")")°" l
+    p=$(word $i "$DP"); [ "$p" = - ] && p=0
+    img "$DIR/fonts/drop.png" 1290 $(( y + 111 )); mid REG 56 $(( y + 138 )) 1334 96 "$p%" l
     i=$((i + 1))
   done
+  # the next 12 hours in steps of two: the worse weather and the higher chance of rain of both hours
+  panel 632 6 1436 292; cw=236; k=0
+  i=1; case "$(date +%H)" in "$(word 2 "$HH")") i=2;; "$(word 3 "$HH")") i=3;; esac      # an hour that has passed since it was fetched
+  while [ $k -lt 6 ]; do
+    h=$(word $i "$HH"); [ -n "$h" ] || break
+    x=$(( 16 + k * cw )); hl=$(hlabel "$h"); [ "$h" = "$(date +%H)" ] && hl=Now
+    mid REG 60 674 "$x" "$cw" "$hl"
+    c=$(word $i "$HC"); n=$(word $((i + 1)) "$HC"); case $n in ''|-) ;; *) case $c in ''|-) c=$n;; *) [ "$n" -gt "$c" ] && c=$n;; esac;; esac
+    ic=$(icon "$c" "${h}00"); [ -n "$ic" ] && img "$DIR/fonts/weather-small/$ic.png" $(( x + (cw - 120) / 2 )) 708
+    p=$(word $i "$HP"); n=$(word $((i + 1)) "$HP"); case $p in ''|-) p=0;; esac; case $n in ''|-) n=0;; esac; [ "$n" -gt "$p" ] && p=$n
+    t="$(minus "$(word $i "$HT")")°"; q=70; r=50; a=$(textw MED $q "$t"); b=$(textw REG $r "$p%")
+    [ $(( a + b + 54 )) -gt 224 ] && { q=52; r=38; a=$(textw MED $q "$t"); b=$(textw REG $r "$p%"); }      # "−10°" and "100%"
+    l=$(( x + (cw - a - b - 54) / 2 ))
+    mid MED $q 878 "$l" 200 "$t" l; img "$DIR/fonts/drop.png" $(( l + a + 10 )) 851; mid REG $r 878 $(( l + a + 54 )) 150 "$p%" l
+    i=$((i + 2)); k=$((k + 1))
+  done
+  panel 936 6 1436 130; i=0
+  for s in "Humidity|${HU}%" "Wind|${WS} km/h" "Sunrise|$(hm "$SR")" "Sunset|$(hm "$SS")"; do
+    x=$(( 10 + i * 357 )); mid REG 54 970 "$x" 357 "${s%%|*}"; mid SEMI 70 1028 "$x" 340 "${s#*|}"; i=$((i + 1))
+  done
+  OVER=""
 }
 
 aqi_advice() { # what the category means for health (India CPCB / US EPA wording, shortened)
@@ -1491,31 +1494,38 @@ view_aqi() {
   box "$base" "$VW_M" $(( W - 2 * VW_M )) 2 BLACK
 }
 
-view_holidays() {
-  view_title "Upcoming holidays"
+hol_icon() { # hol_icon NAME -> its symbol in fonts/holidays/
+  case "$1" in
+    *Republic*) echo flag;; *Independence*) echo kite;; *Fitr*) echo eid;; *Holi) echo holi;; *"Good Friday"*|*Easter*) echo cross;;
+    *"Ram Navami"*) echo bow;; *Mahavir*) echo hand;; *Bakrid*|*Adha*|*Zuha*) echo goat;; *Buddha*) echo lotus;; *Muharram*) echo moon;;
+    *Milad*) echo mosque;; *Janmashtami*) echo flute;; *Gandhi*) echo glasses;; *Dussehra*) echo fire;; *Diwali*) echo lamp;;
+    *"Guru "*) echo khanda;; *Christmas*) echo tree;; *) echo palm;;
+  esac
+}
+view_holidays() { # the next one on top, the following six below
   Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
-  k=$(printf '%04d-%02d-%02d' "$Y" "$M" "$D")
-  cw=$(( (W - 2 * VW_M - 80) / 2 )); rh=228
+  k=$(printf '%04d-%02d-%02d' "$Y" "$M" "$D"); OVER=-O
   i=0
-  grep '^[0-9]' "$HOLFILE" | sort | awk -v k="$k" '$1 >= k' | head -8 > /tmp/tableclock.hols
+  grep '^[0-9]' "$HOLFILE" | sort | awk -v k="$k" '$1 >= k' | head -7 > /tmp/tableclock.hols
   while IFS= read -r line; do
     hd=${line%% *}; name=${line#* }
     hy=${hd%%-*}; hmo=${hd#*-}; hmo=$(num "${hmo%-*}"); hdd=$(num "${hd##*-}")
-    in=$(( $(jdn "$hy" "$hmo" "$hdd") - $(jdn "$Y" "$M" "$D") ))
-    case $in in 0) w="today";; 1) w="tomorrow";; *) w="in $in days";; esac
-    x=$(( VW_M + (i / 4) * (cw + 80) )); y=$(( 150 + (i % 4) * rh ))
-    mon=$(echo "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec" | cut -d' ' -f"$hmo")
+    in=$(( $(jdn "$hy" "$hmo" "$hdd") - $(jdn "$Y" "$M" "$D") )); u=days; [ $in = 1 ] && u=day
     wd=$(echo "Sunday Monday Tuesday Wednesday Thursday Friday Saturday" | cut -d' ' -f$(( $(dow "$hy" "$hmo" "$hdd") + 1 )))
-    txt "$MED" 120 $(( y - 8 )) "$x" $(( W - x - 150 )) c "$hdd"
-    txt "$SEMI" 44 $(( y + 122 )) "$x" $(( W - x - 150 )) c "$(echo "$mon" | tr a-z A-Z)"
-    tx=$(( x + 178 ))
-    txt "$SEMI" "$(fitpx MED 62 $(( cw - 178 )) "$name")" $(( y + 12 )) "$tx" 0 l "$name"
-    txt "$REG" "$(fitpx REG 50 $(( cw - 178 )) "$wd  ·  $w")" $(( y + 100 )) "$tx" 0 l "$wd  ·  $w"
+    if [ $i = 0 ]; then
+      panel 6 6 1436 330; img "$DIR/fonts/holidays/large/$(hol_icon "$name").png" 46 56
+      mid SEMI 164 110 316 830 "$name" l; mid REG 92 240 316 830 "$wd, $hdd $(echo "$MONTHS" | cut -d' ' -f"$hmo")" l
+      if [ $in = 0 ]; then mid SEMI 110 171 1166 256 Today; else mid MED 214 136 1166 256 "$in"; mid REG 82 264 1166 256 $u; fi
+    else
+      x=$(( 6 + (i - 1) % 2 * 723 )); y=$(( 348 + (i - 1) / 2 * 242 )); panel "$y" "$x" 713 232
+      img "$DIR/fonts/holidays/$(hol_icon "$name").png" $(( x + 24 )) $(( y + 64 ))
+      mid SEMI 88 $(( y + 76 )) $(( x + 150 )) 366 "$name" l; mid REG 70 $(( y + 164 )) $(( x + 150 )) 366 "$(echo "$wd" | cut -c1-3) $hdd $(echo "$MONS" | cut -d' ' -f"$hmo")" l
+      if [ $in = 0 ]; then mid SEMI 70 $(( y + 116 )) $(( x + 536 )) 164 Today; else mid MED 116 $(( y + 84 )) $(( x + 536 )) 164 "$in"; mid REG 58 $(( y + 176 )) $(( x + 536 )) 164 $u; fi
+    fi
     i=$((i + 1))
   done < /tmp/tableclock.hols
-  rm -f /tmp/tableclock.hols
-  [ $i -gt 0 ] || nodata "Holiday list needs updating"
-  [ $i -gt 4 ] && box 160 $(( VW_M + cw + 39 )) 3 $(( 4 * rh - 70 )) BLACK
+  rm -f /tmp/tableclock.hols; OVER=""
+  [ $i -gt 0 ] || { view_title "Upcoming holidays"; nodata "Holiday list needs updating"; }
 }
 
 view_calendar() {
@@ -1939,94 +1949,84 @@ timeline() { # timeline MINUTE|HT|FT
 # name goes back to the months; a tap anywhere else goes back to the clock.
 # State in CDMONTH: "YYYY" = the months of that year, "YYYY M" = the days of a month.
 MONTHS="January February March April May June July August September October November December"
-cd_geom() { # cd_geom: PY [PM] (empty PM = months), and the grid: PCOLS PCELL PCX PTOP PRH PFIRST PLAST PROWS
+cd_geom() { # cd_geom: PY [PM] (empty PM = months), and the grid: PCOLS PCELL PCX PTOP PRH PFIRST PLAST PROWS, and PW, the width of a cell
   set -- $(cat "$CDMONTH" 2>/dev/null)
   Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
   PY=${1:-$Y}; PM=$2
   [ "$PY" -lt "$Y" ] && { PY=$Y; PM=""; }
   [ -n "$PM" ] && [ $(( PY * 12 + PM )) -lt $(( Y * 12 + M )) ] && PM=$M
-  PTOP=330
+  PCX=6
   if [ -z "$PM" ]; then
-    PCOLS=4; PROWS=3; PFIRST=0; PLAST=12; PTOP=270
+    PCOLS=4; PROWS=3; PFIRST=0; PLAST=12; PTOP=146; PCELL=361; PW=353; PRH=263
   else
     PCOLS=7; PFIRST=$(slot1 "$PY" "$PM"); PLAST=$(mdays "$PY" "$PM"); PROWS=$(( (PFIRST + PLAST + 6) / 7 ))
+    PTOP=206; PCELL=206; PW=200; PRH=$(( 730 / PROWS ))
   fi
-  PCELL=$(( (1448 - 2 * VW_M) / PCOLS )); PCX=$(( (1448 - PCOLS * PCELL) / 2 )); PRH=$(( (1072 - 24 - PTOP) / PROWS ))
 }
 cd_past() { # cd_past N: is item N of the grid (a month, or a day) already over?
   if [ -z "$PM" ]; then [ "$PY" = "$Y" ] && [ "$1" -lt "$M" ]
   else [ "$PY$PM" = "$Y$M" ] && [ "$1" -lt "$D" ]; fi
 }
 cd_hit() { # cd_hit X Y -> prev | next | months | month N | day N | none | back  (call cd_geom first)
-  if [ "$2" -ge 130 ] && [ "$2" -lt 250 ]; then
-    if [ "$1" -lt 400 ]; then
-      if [ -z "$PM" ] && [ "$PY" -gt "$Y" ]; then echo prev; return; fi
-      if [ -n "$PM" ] && [ $(( PY * 12 + PM )) -gt $(( Y * 12 + M )) ]; then echo prev; return; fi
-      echo none; return
-    fi
-    if [ "$1" -ge $(( 1448 - 400 )) ]; then echo next; return; fi
-    if [ -n "$PM" ]; then echo months; return; fi
-    echo none; return
-  fi
-  if [ "$2" -ge "$PTOP" ] && [ "$1" -ge "$PCX" ] && [ "$1" -lt $(( PCX + PCOLS * PCELL )) ]; then
+  if [ "$2" -lt 136 ]; then
+    if [ "$1" -lt 241 ]; then
+      if cd_first; then echo none; else echo prev; fi
+    elif [ "$1" -ge 1207 ]; then echo next
+    elif [ -n "$PM" ]; then echo months
+    else echo none; fi
+  elif [ "$2" -ge 940 ]; then echo back
+  elif [ "$2" -ge "$PTOP" ] && [ "$1" -ge "$PCX" ]; then
     _n=$(( ($2 - PTOP) / PRH * PCOLS + ($1 - PCX) / PCELL - PFIRST + 1 ))
-    if [ "$_n" -ge 1 ] && [ "$_n" -le "$PLAST" ]; then
-      if cd_past "$_n"; then echo none; elif [ -z "$PM" ]; then echo "month $_n"; else echo "day $_n"; fi
-      return
-    fi
-  fi
-  echo back
+    if [ "$_n" -lt 1 ] || [ "$_n" -gt "$PLAST" ] || cd_past "$_n"; then echo none
+    elif [ -z "$PM" ]; then echo "month $_n"; else echo "day $_n"; fi
+  else echo none; fi
 }
-frame() { # frame TOP LEFT WIDTH HEIGHT: a 6 px black outline
-  box "$1" "$2" "$3" 6 BLACK; box $(( $1 + $4 - 6 )) "$2" "$3" 6 BLACK
-  box "$1" "$2" 6 "$4" BLACK; box "$1" $(( $2 + $3 - 6 )) 6 "$4" BLACK
+cd_first() { # nothing to choose before what is shown?
+  if [ -z "$PM" ]; then [ "$PY" -le "$Y" ]; else [ $(( PY * 12 + PM )) -le $(( Y * 12 + M )) ]; fi
 }
-view_countdown() {
-  cd_geom
+cd_blank() { # cd_blank FROM TO: cells of the grid that hold nothing to choose
+  _n=$1
+  while [ "$_n" -lt "$2" ]; do       # a row, or what is needed of it, at a time
+    _e=$(( (_n / PCOLS + 1) * PCOLS )); [ $_e -gt "$2" ] && _e=$2
+    box $(( PTOP + _n / PCOLS * PRH )) $(( PCX + _n % PCOLS * PCELL )) $(( (_e - _n) * PCELL - PCELL + PW )) $(( PRH - 8 )) WHITE; _n=$_e
+  done
+}
+view_countdown() { # how long it still is; or, once CDMONTH exists or if no day is set, the picker
+  cd_geom; OVER=-O
   countdown || CY=""
-  if [ -z "$PM" ]; then
-    view_title "Count down to" "Pick a month  ·  tap outside to go back"
-    txt "$SEMI" 72 146 0 0 c "$PY"
-    [ "$PY" -gt "$Y" ] && txt "$MED" 80 144 "$VW_M" 0 l "←"
-    txt "$MED" 80 144 $(( W - VW_M - 92 )) 0 l "→"
-    i=1
-    for mn in $MONTHS; do
-      x=$(( PCX + (i - 1) % 4 * PCELL )); y=$(( PTOP + (i - 1) / 4 * PRH )); r=$(( W - x - PCELL ))
-      if cd_past $i; then
-        txt "$REG" 44 $(( y + (PRH - 44) / 2 )) "$x" "$r" c "$mn"
-      else
-        txt "$MED" 64 $(( y + (PRH - 64) / 2 - 10 )) "$x" "$r" c "$mn"
-        [ "$PY" = "$Y" ] && [ $i = "$M" ] && txt "$REG" 32 $(( y + PRH / 2 + 46 )) "$x" "$r" c "this month"
-      fi
-      [ "$CY$CM" = "$PY$i" ] && frame $(( y + 14 )) $(( x + 14 )) $(( PCELL - 28 )) $(( PRH - 28 ))
-      i=$((i + 1))
-    done
+  if [ -n "$CY" ] && [ ! -f "$CDMONTH" ]; then
+    panel 6 6 1436 918
+    if [ "$CIN" = 0 ]; then mid SEMI 420 400 40 1368 Today; u=""; else digits huge 40 "$CIN"; u=days; [ "$CIN" = 1 ] && u=day; mid SEMI 150 670 40 1368 $u; u="until "; fi
+    mid SEMI 106 786 40 1368 "$u$(echo "Sunday Monday Tuesday Wednesday Thursday Friday Saturday" | cut -d' ' -f$(( $(dow "$CY" "$CM" "$CD") + 1 ))), $CD $(echo "$MONTHS" | cut -d' ' -f"$CM") $CY"
+    cd_sub; [ -n "$sub" ] && mid REG 82 876 40 1368 "$sub"
+    button 936 6 713 130 86 "Change the day" on; button 936 729 713 130 86 Close; OVER=""
     return
   fi
-  view_title "Count down to" "Pick a day  ·  tap the month name for all months"
-  txt "$SEMI" 64 152 0 0 c "$(echo "$MONTHS" | cut -d' ' -f"$PM") $PY"
-  [ $(( PY * 12 + PM )) -gt $(( Y * 12 + M )) ] && txt "$MED" 80 144 "$VW_M" 0 l "←"
-  txt "$MED" 80 144 $(( W - VW_M - 92 )) 0 l "→"
-  [ "$WEEK_START" = mon ] && days="Mon Tue Wed Thu Fri Sat Sun" || days="Sun Mon Tue Wed Thu Fri Sat"
-  i=0
-  for n in $days; do
-    txt "$MED" 44 258 $(( PCX + i * PCELL )) $(( W - PCX - (i + 1) * PCELL )) c "$n"; i=$((i + 1))
-  done
-  box 318 "$VW_M" $(( W - 2 * VW_M )) 2 BLACK
-  sel=""; [ "$CY$CM" = "$PY$PM" ] && sel=$CD
-  npx=72; [ "$PROWS" -ge 6 ] && npx=64
-  d=1; slot=$PFIRST
+  cd_first || button 6 6 230 120 96 "←"
+  t=$PY; [ -n "$PM" ] && t="$(echo "$MONTHS" | cut -d' ' -f"$PM") $PY"
+  button 6 246 956 120 96 "$t" on; button 6 1212 230 120 96 "→"; button 946 6 1436 120 86 Back
+  OVER=-O; img "$DIR/fonts/grids/${PCOLS}x$PROWS.png" "$PCX" "$PTOP"
+  # what is before the month, or over; the past days stay readable, without a cell
+  n=0; while [ $n -lt "$PLAST" ] && cd_past $(( n + 1 )); do n=$(( n + 1 )); done
+  cd_blank 0 $(( PFIRST + n )); cd_blank $(( PFIRST + PLAST )) $(( PCOLS * PROWS ))
+  sel=""; if [ -z "$PM" ]; then [ "$CY" = "$PY" ] && sel=$CM; now=$M; [ "$PY" = "$Y" ] || now=0
+  else
+    [ "$CY$CM" = "$PY$PM" ] && sel=$CD; now=$D; [ "$PY$PM" = "$Y$M" ] || now=0
+    [ "$WEEK_START" = mon ] && days="Mon Tue Wed Thu Fri Sat Sun" || days="Sun Mon Tue Wed Thu Fri Sat"
+    i=0; for d in $days; do mid SEMI 60 170 $(( PCX + i * PCELL )) "$PW" "$d"; i=$((i + 1)); done
+  fi
+  d=1
   while [ $d -le "$PLAST" ]; do
-    x=$(( PCX + (slot % 7) * PCELL )); y=$(( PTOP + (slot / 7) * PRH )); r=$(( W - x - PCELL ))
-    if cd_past $d; then      # passed: small, can't be picked
-      txt "$REG" 40 $(( y + (PRH - 40) / 2 )) "$x" "$r" c "$d"
-    else
-      txt "$MED" "$npx" $(( y + (PRH - npx) / 2 - 6 )) "$x" "$r" c "$d"
-      [ "$PY$PM" = "$Y$M" ] && [ $d -eq "$D" ] && txt "$REG" 28 $(( y + PRH - 36 )) "$x" "$r" c "today"
-    fi
-    [ "$d" = "$sel" ] && frame $(( y + 4 )) $(( x + 14 )) $(( PCELL - 28 )) $(( PRH - 8 ))
-    d=$((d + 1)); slot=$((slot + 1))
+    i=$(( PFIRST + d - 1 )); x=$(( PCX + i % PCOLS * PCELL )); y=$(( PTOP + i / PCOLS * PRH )); h=$(( PRH - 8 ))
+    t=$d; p=90; [ -z "$PM" ] && { t=$(echo "$MONTHS" | cut -d' ' -f$d); p=76; }
+    if [ $d -le $n ]; then [ -n "$PM" ] && mid REG 52 $(( y + h / 2 )) "$x" "$PW" "$t"
+    elif [ "$d" = "$sel" ]; then button "$y" "$x" "$PW" "$h" "$p" "$t" on; OVER=-O
+    elif [ $d = "$now" ]; then mid MED "$p" $(( y + h / 2 - 16 )) "$x" $(( PW - 1 )) "$t"
+      t=today; [ -z "$PM" ] && t="this month"; mid REG 40 $(( y + h / 2 + 34 )) "$x" "$PW" "$t"
+    else mid MED "$p" $(( y + h / 2 )) "$x" "$PW" "$t"; fi
+    d=$((d + 1))
   done
+  OVER=""
 }
 
 view_story() { # a story from the news in large text, if need be on more pages; the stories follow each other (next_slide).
@@ -2135,6 +2135,9 @@ on_tap() { # $1,$2 raw touch position
     cur=$(cat "$VIEWCUR" 2>/dev/null)
     if [ "$cur" = countdown ]; then        # the picker: step months, or pick a day
       cd_geom; set -- $(cd_hit "$sx" "$sy")
+      if [ ! -f "$CDMONTH" ] && countdown; then       # not the picker yet: its left button opens it
+set -- main; [ "$sy" -ge 930 ] && [ "$sx" -lt 724 ] && set -- change
+      fi
       case $1 in
         prev|next) s=1; [ $1 = prev ] && s=-1
           if [ -z "$PM" ]; then echo $(( PY + s )) > "$CDMONTH"
@@ -2145,7 +2148,9 @@ on_tap() { # $1,$2 raw touch position
         months) echo "$PY" > "$CDMONTH"; v=countdown;;
         month) echo "$PY $2" > "$CDMONTH"; v=countdown;;
         day) printf '%04d-%02d-%02d\n' "$PY" "$PM" "$2" > "$CDFILE"; log "countdown set to $(cat "$CDFILE")"; v=main;;
+        change) echo "$CY $CM" > "$CDMONTH"; v=countdown;;
         none) v="";;
+        back) v=main; if countdown; then rm -f "$CDMONTH"; v=countdown; fi;;
         *) v=main;;
       esac
     elif [ "$cur" != main ] && v=$(tool_tap "$cur" "$sx" "$sy"); then :
@@ -2157,9 +2162,7 @@ on_tap() { # $1,$2 raw touch position
     else
       layout; v=$(section_at "$sx" "$sy")
       [ "$v" = story ] && rm -f "$READAT"
-      if [ "$v" = countdown ]; then        # open the picker on the months of the chosen year (or this one)
-        if countdown; then echo "$CY" > "$CDMONTH"; else rm -f "$CDMONTH"; fi
-      fi
+      [ "$v" = countdown ] && rm -f "$CDMONTH"
     fi
     log "tap at $sx,$sy -> ${v:-nothing}"
     [ -n "$v" ] && { echo "$v" > "$VIEWFLAG.$$" && mv "$VIEWFLAG.$$" "$VIEWFLAG"; }

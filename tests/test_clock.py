@@ -108,8 +108,14 @@ class Holidays(ClockTest):
 
     def test_view(self):
         t = self.texts(self.draw("draw_view holidays", now="2027-01-25 09:00"))
-        self.assertIn("Republic Day", t); self.assertIn("Tuesday  ·  tomorrow", t); self.assertNotIn("Christmas Day", t)
+        self.assertIn("Republic Day", t); self.assertIn("Tuesday, 26 January", t); self.assertIn("1", t); self.assertIn("day", t); self.assertNotIn("Christmas Day", t)
         self.assertIn("Holiday list needs updating", self.texts(self.draw("draw_view holidays", now="2027-02-01 09:00")))
+        self.assertIn("Today", self.texts(self.draw("draw_view holidays", now="2027-01-26 09:00")))
+
+    def test_every_holiday_has_its_symbol(self):
+        names = {l[11:].strip() for l in open(CLOCK + "/holidays/india.txt") if l[0].isdigit()}; ic = {n: self.sh(f"hol_icon '{n}'") for n in names}
+        self.assertNotIn("palm", ic.values()); self.assertEqual(len(set(ic.values())), len(names)); self.assertEqual(self.sh("hol_icon 'My birthday'"), "palm")
+        for d in ("", "large/"): self.assertEqual({f[:-4] for f in os.listdir(f"{CLOCK}/fonts/holidays/{d}") if f.endswith(".png")}, set(ic.values()) | {"palm"})
 
     def test_shipped_lists_are_valid(self):
         for f in glob.glob(CLOCK + "/holidays/*.txt"):
@@ -597,6 +603,13 @@ class Weather(ClockTest):
         self.sh("update_weather; load_weather")
         self.assertIsNone(self.get("pwned"))
 
+    def test_page_hours(self):        # two hours each: the worse weather and the higher chance of rain of both
+        self.weather(); c = self.draw("draw_view weather"); t = self.texts(c); small = [os.path.basename(x) for x in self.images(c) if "small" in x]
+        self.assertEqual(small[3:], ["rain-light.png"] + ["cloudy.png"] * 5); self.assertIn("Now", t); self.assertEqual(t.count("40%"), 5)
+        for now, first in (("2026-12-31 07:05", "9 AM"), ("2026-12-31 08:30", "10 AM")):
+            t = self.texts(self.draw("draw_view weather", now)); self.assertIn("Now", t); self.assertIn(first, t); self.assertNotIn("6 AM", t); self.assertNotIn("7 AM", t)
+        self.weather(HC=""); self.draw("draw_view weather")                      # saved by an older version
+
     def test_every_code_has_a_name_and_a_symbol(self):
         out = self.sh("\n".join(f'echo "$(condition {c})|$(icon {c})"' for c in WMO)).splitlines()
         self.assertEqual(len(out), len(WMO))
@@ -697,9 +710,7 @@ class Weather(ClockTest):
 
     def test_view(self):
         self.weather(); t = self.texts(self.draw("draw_view weather"))
-        for s in ("8°", ".2", "Feels like 5.2°", "High 20.2°  ·  Low 6.2°", "77%", "9 km/h", "7:10 AM", "5:35 PM", "Bars: chance of rain", "Tomorrow  5° / 2°", "Snow  ·  Rain 96%"): self.assertIn(s, t)
-        self.weather(HP="0 0 0 0 0 0 0 0 0 0 0 0")
-        self.assertIn("No rain expected in the next 12 hours", self.texts(self.draw("draw_view weather")))
+        for s in ("8°", ".2", "Feels like 5.2°", "Low 6.2°  ·  High 20.2°", "77%", "9 km/h", "7:10 AM", "5:35 PM", "Tomorrow", "Saturday", "Sunday", "5° / 2°", "96%"): self.assertIn(s, t)
 
     def test_rain_on_its_way(self):
         none = "0 - 40 40 40 40 40 40 40 40 40 40"
@@ -774,21 +785,40 @@ class Countdown(ClockTest):
         self.put("tmp/tableclock.cdmonth", state); return self.sh(f"cd_geom; cd_hit {x} {y}")
 
     def test_picker_months(self):
-        for a, want in ((("2026", 100, 190), "none"), (("2027", 100, 190), "prev"), (("2027", 1400, 190), "next"), (("2027", 700, 190), "none"),
-                        (("2027", 100, 300), "month 1"), (("2027", 1300, 1000), "month 12"), (("2026", 100, 300), "none"), (("2026", 1300, 1000), "month 12"), (("2027", 700, 50), "back")):
+        for a, want in ((("2026", 100, 60), "none"), (("2027", 100, 60), "prev"), (("2027", 1400, 60), "next"), (("2027", 700, 60), "none"), (("2027", 700, 1000), "back"),
+                        (("2027", 100, 200), "month 1"), (("2027", 1300, 900), "month 12"), (("2026", 100, 200), "none"), (("2026", 1300, 900), "month 12")):
             self.assertEqual(self.hit(*a), want, a)
 
     def test_picker_days(self):         # March 2027 starts on a Monday: day 1 is the first cell
-        for a, want in ((("2027 3", 100, 340), "day 1"), (("2027 3", 1300, 340), "day 7"), (("2027 3", 700, 190), "months"), (("2027 3", 100, 190), "prev"), (("2026 12", 100, 340), "back"), (("2026 12", 300, 340), "none")):
+        for a, want in ((("2027 3", 100, 240), "day 1"), (("2027 3", 1300, 240), "day 7"), (("2027 3", 700, 60), "months"), (("2027 3", 100, 60), "prev"), (("2026 12", 100, 60), "none"), (("2026 12", 100, 240), "none"),
+                        (("2026 12", 300, 240), "none"), (("2027 3", 500, 900), "day 31"), (("2027 3", 700, 900), "none"), (("2027 3", 700, 170), "none"), (("2027 3", 700, 1000), "back")):
             self.assertEqual(self.hit(*a), want, a)
 
     def test_picker_drawing(self):
-        self.setto("2027-03-21")
-        self.put("tmp/tableclock.cdmonth", "2027")
-        c = self.draw("draw_view countdown"); self.assertIn("March", self.texts(c))
-        self.assertEqual(len([x for x in c if x.kind == "box" and 6 in (x.width, x.height)]), 4)     # frame round March
-        self.put("tmp/tableclock.cdmonth", "2027 3")
-        t = self.texts(self.draw("draw_view countdown")); self.assertIn("March 2027", t); self.assertIn("31", t)
+        self.setto("2027-03-21"); on = lambda c: [x for x in c if "-h" in x.args]
+        self.put("tmp/tableclock.cdmonth", "2027"); c = self.draw("draw_view countdown"); self.assertEqual([x.text for x in on(c)], ["2027", "March"])
+        self.put("tmp/tableclock.cdmonth", "2027 3"); c = self.draw("draw_view countdown"); self.assertEqual([x.text for x in on(c)], ["March 2027", "21"]); self.assertIn("31", self.texts(c)); self.assertIn("←", self.texts(c))
+        for m, rows in (("2027 2", 4), ("2027 3", 5), ("2027 5", 6)):        # what is drawn is where a tap finds it
+            self.put("tmp/tableclock.cdmonth", m); c = self.draw("draw_view countdown"); self.assertIn(f"grids/7x{rows}.png", self.images(c))
+            for d in ("1", "14", "28"):
+                x = next(x for x in c if x.text == d); self.assertEqual(self.hit(m, (x.left + 1448 - x.right) // 2, x.top + x.px // 2), f"day {d}", m)
+
+    def test_past_days_have_no_cell(self):
+        self.put("tmp/tableclock.cdmonth", "2027 1"); c = self.draw("draw_view countdown", now="2027-01-13 09:00"); self.assertNotIn("←", self.texts(c)); self.assertIn("today", self.texts(c))
+        white = [(x.left, x.top, x.left + x.width, x.top + x.height) for x in c if x.kind == "box" and x.width < 1448]
+        for d in range(1, 32):
+            x = next(x for x in c if x.text == str(d)); px, py = (x.left + 1448 - x.right) // 2, x.top + x.px // 2
+            self.assertEqual(any(a <= px <= e and b <= py <= f for a, b, e, f in white), d < 13, d)
+
+    def test_page(self):
+        for d, want in (("2027-03-21", ["days", "until Sunday, 21 March 2027", "11 weeks, 3 days", "Change the day", "Close"]), ("2027-01-01", ["day", "until Friday, 1 January 2027", "Change the day", "Close"]),
+                        ("2026-12-31", ["Today", "Thursday, 31 December 2026", "Change the day", "Close"])):
+            self.setto(d); c = self.draw("draw_view countdown"); self.assertEqual(self.texts(c), want)
+            g = [x for x in c if x.kind == "image" and "/huge/" in x.file]
+            if g: self.assertEqual(g[0].x, 1448 - g[-1].x - 312)
+        self.setto("2029-12-31"); self.assertEqual([x.x for x in self.draw("draw_view countdown") if x.kind == "image" and "/huge/" in x.file], [100, 412, 724, 1036])
+        self.setto("2026-01-01"); self.assertIn("2026", self.texts(self.draw("draw_view countdown")))          # over: the picker at once
+
 
 
 def rss(*items):      # (headline, pubDate[, summary])
@@ -898,7 +928,7 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
         self.assertIn("Do this.", self.read()[1]); self.put("tmp/tableclock/news", ""); self.assertIn("Only a headline", self.read("2 1")[1])       # the list stays as it was
         
     def test_holiday_icon(self):
-        self.weather(); c = self.draw("draw_cards", config="HOLIDAYS=india"); k = next(x for x in c if x.text == "Tue 26 Jan"); i = next(x for x in c if x.kind == "image" and x.file.endswith("holiday.png"))
+        self.weather(); c = self.draw("draw_cards", config="HOLIDAYS=india"); k = next(x for x in c if x.text == "Tue 26 Jan"); i = next(x for x in c if x.kind == "image" and x.file.endswith("holidays/flag.png"))
         z = next(x for x in c if x.text == "in 26 days")
         self.assertEqual((k.px, z.px), (74, 64)); self.assertGreaterEqual(i.x, 935); self.assertLess(abs(i.y + 52 - (k.top + k.px * .516 + z.top + z.px * .516) / 2), 5)      # on the middle of both lines
         for x in (k, z): self.assertGreaterEqual(x.left, i.x + 104 + 20); self.assertGreaterEqual(x.right, 1448 - 1428)
@@ -959,16 +989,21 @@ class Touch(ClockTest):
         self.assertIn("tap at 400,200 -> time", out); self.assertEqual(self.get("tmp/tableclock.view"), "time\n")
 
     def test_pick_a_day(self):
-        self.put("tmp/tableclock.cdmonth", "2026")
-        self.tap(1400, 190, "countdown"); self.assertEqual(self.get("tmp/tableclock.cdmonth"), "2027\n")
-        self.tap(1000, 300, "countdown"); self.assertEqual(self.get("tmp/tableclock.cdmonth"), "2027 3\n")
-        self.assertEqual(self.tap(1300, 700, "countdown"), "main")
+        month = lambda: self.get("tmp/tableclock.cdmonth")
+        self.assertEqual(self.tap(1200, 500), "countdown"); self.assertIsNone(month())                    # nothing set: the picker at once
+        self.assertEqual(self.tap(1400, 60, "countdown"), "countdown"); self.assertEqual(month(), "2027\n")
+        self.tap(1000, 300, "countdown"); self.assertEqual(month(), "2027 3\n")
+        self.assertEqual(self.tap(700, 170, "countdown"), ""); self.assertEqual(self.tap(1300, 500, "countdown"), "main")
         self.assertEqual(self.get("mnt/us/extensions/clock/countdown"), "2027-03-21\n")
+        self.assertEqual(self.tap(1200, 500), "countdown"); self.assertIsNone(month())                    # now its page, then the picker
+        self.assertEqual(self.tap(1000, 1000, "countdown"), "main"); self.assertEqual(self.tap(700, 400, "countdown"), "main"); self.assertIsNone(month())
+        self.assertEqual(self.tap(300, 1000, "countdown"), "countdown"); self.assertEqual(month(), "2027 3\n")
+        self.assertEqual(self.tap(700, 1000, "countdown"), "countdown"); self.assertIsNone(month())       # Back
 
     def test_picker_arrows_cross_the_year(self):
-        self.put("tmp/tableclock.cdmonth", "2026 12"); self.tap(1400, 190, "countdown")
+        self.put("tmp/tableclock.cdmonth", "2026 12"); self.tap(1400, 60, "countdown")
         self.assertEqual(self.get("tmp/tableclock.cdmonth"), "2027 1\n")
-        self.tap(100, 190, "countdown"); self.assertEqual(self.get("tmp/tableclock.cdmonth"), "2026 12\n")
+        self.tap(100, 60, "countdown"); self.assertEqual(self.get("tmp/tableclock.cdmonth"), "2026 12\n")
 
     def test_three_taps_exit_without_a_power_button(self):
         self.tap(1, 1, pre='START=0; on_tap 1 1; FAKE_NOW=$((FAKE_NOW+1)); on_tap 1 1; FAKE_NOW=$((FAKE_NOW+1))')
@@ -1141,6 +1176,15 @@ class Frames(ClockTest):        # every section has a frame, and nothing is draw
         for what, fr in (("draw_time", (6, 6, 902, 464)), ("draw_news", (6, 892, 1436, 174)), ("redraw_matches", (6, 480, 902, 402))):
             for c in self.draw(what, config="NEWS=toi; MATCHES=eng.1; HOLIDAYS=india"):
                 if c.kind == "box": self.clear_of_corners((c.left, c.top, c.width, c.height), fr); self.assertTrue(fr[0] + 4 <= c.left and c.left + c.width <= fr[0] + fr[2] - 4 and fr[1] + 4 <= c.top and c.top + c.height <= fr[1] + fr[3] - 4, (what, c.args))
+
+    def test_weather_page(self):
+        m10 = " ".join(["-10"] * 12)
+        for kw in (dict(), dict(C=65, T=-10, TD="-10.4", FL=-14, LO=-12, HI=-10, HU=100, WS=120, HT=m10, HP=" ".join(["100"] * 12), DHI="1 -10 -11 -12", DLO="1 -14 -15 -16", DP="100 100 100 100"), dict(T=48, TD="48.8", C=95, HI=49, LO=38), dict(C=42, DC="0 42 42 42")):
+            self.weather(**kw); self.assertEqual(self.check(self.draw("draw_view weather")), 6)
+
+    def test_holiday_page(self):
+        for now in ("2026-12-31 06:30", "2027-06-10 09:00", "2027-01-26 09:00"): self.assertEqual(self.check(self.draw("draw_view holidays", now, "HOLIDAYS=india")), 7)
+        self.assertEqual(self.check(self.draw("draw_view holidays", "2027-12-20 09:00", "HOLIDAYS=india")), 1)
 
     def test_story(self):
         self.put("tmp/tableclock.news", "1|BBC|Headline|" + "Word " * 9 + "\n"); self.assertEqual(self.check(self.draw("draw_view story", config="NEWS=toi; HOLIDAYS=india; AQI_SCALE=off")), 2)

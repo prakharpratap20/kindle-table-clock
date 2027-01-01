@@ -39,7 +39,7 @@ def forecast(**kw):
         "hourly_units": {"temperature_2m": "°C"},
         "hourly": {"time": ["2026-12-31T%02d:00" % h for h in range(6, 18)],
                    "temperature_2m": [5.4, -0.6] + [6.0] * 10,
-                   "precipitation_probability": [0, None] + [40] * 10},
+                   "precipitation_probability": [0, None] + [40] * 10, "weather_code": [1, 61] + [3] * 10},
         "daily_units": {"sunrise": "iso8601"},
         "daily": {"time": ["2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"],
                   "temperature_2m_max": [v["hi"], 5.0, 4.2, 4.7], "temperature_2m_min": [v["lo"], 1.8, 1.1, -0.2],
@@ -191,7 +191,7 @@ class ClockTest(unittest.TestCase):
 
     def weather(self, age=0, **kw):     # a saved weather file, fetched `age` seconds ago
         v = dict(T=8, C=0, HU=77, HI=20, LO=6, FL=5, WS=9, SR="0710", SS="1735",
-                 HH="06 07 08 09 10 11 12 13 14 15 16 17", HT="5 -1 6 6 6 6 6 6 6 6 6 6", HP="0 - 40 40 40 40 40 40 40 40 40 40",
+                 HH="06 07 08 09 10 11 12 13 14 15 16 17", HT="5 -1 6 6 6 6 6 6 6 6 6 6", HP="0 - 40 40 40 40 40 40 40 40 40 40", HC="1 61 3 3 3 3 3 3 3 3 3 3",
                  DD="2026-12-31 2027-01-01 2027-01-02 2027-01-03", DHI="20 5 4 5", DLO="6 2 1 0", DC="0 71 3 51", DP="0 96 2 10")
         v.update(kw)
         for k, n in (("T", "TD"), ("FL", "FLD"), ("HI", "HID"), ("LO", "LOD")): v.setdefault(n, f"{v[k]}.2")

@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 S = 4                           # supersampling
 FONTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "clock", "fonts")
 # folder, font size, width of a digit (DIGW in clock.sh, .4 em) and of the colon (COLW, .19 em), image height, the baseline in it
-for folder, em, dw, cw, h, base in (("time", 482, 193, 91, 347, 342), ("big", 620, 248, 117, 450, 442)):      # big: the stopwatch and the timer
+for folder, em, dw, cw, h, base in (("time", 482, 193, 91, 347, 342), ("big", 620, 248, 117, 450, 442), ("huge", 780, 312, 148, 564, 555)):      # big: the stopwatch and the timer; huge: the countdown
     font = ImageFont.truetype(os.path.join(FONTS, "BebasNeue-Regular.ttf"), em * S)
     os.makedirs(os.path.join(FONTS, folder), exist_ok=True)
     for c in "0123456789:":
