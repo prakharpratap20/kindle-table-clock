@@ -314,7 +314,7 @@ class Matches(ClockTest):
             self.assertIn("Champions League" if n == 36 else "Premier League", x)
             for k in c:                                                   # everything is on the screen
                 if k.kind == "text": self.assertGreaterEqual(k.left, 0); self.assertLessEqual(k.top + k.px, 1072)
-                if k.kind == "box" and k.color == "BLACK": self.assertLessEqual(k.top + k.height, 1072); self.assertLessEqual(k.left + k.width, 1393)
+                if k.kind == "box" and k.color == "BLACK": self.assertLessEqual(k.top + k.height, 1072); self.assertLessEqual(k.left + k.width, 1442)
             names = [k for k in c if k.text and "Wolverhampton" in k.text]
             if n == 36: self.assertEqual(len({k.left for k in names}), 3)
             self.assertLessEqual(names[0].left + int(self.sh(f'textw MED {names[0].px} "{names[0].text}"')), names[0].left + 480)
@@ -325,15 +325,21 @@ class Matches(ClockTest):
     def on_screen(self, calls):
         for k in calls:
             if k.kind == "text": self.assertGreaterEqual(k.left, 0); self.assertGreaterEqual(k.top, 0); self.assertLessEqual(k.top + k.px, 1072)
-            if k.kind == "box" and k.color == "BLACK": self.assertLessEqual(k.top + k.height, 1072); self.assertLessEqual(k.left + k.width, 1393)
+            if k.kind == "box" and k.color == "BLACK": self.assertLessEqual(k.top + k.height, 1072); self.assertLessEqual(k.left + k.width, 1442)
 
     def test_page_before_a_match(self):
         for n in (0, 1, 5):
             c = self.before(n)
             t = self.texts(c); self.on_screen(c)
-            for x in ("Leeds v Atlético", "Sat 2 Jan  ·  12:30 PM  ·  Old Ground", "11th", "22nd", "Goals scored", "27", "18", "WDLWW", "LLDLW"): self.assertIn(x, t)
-            self.assertEqual(sum(x.startswith("Atlético 3 - ") for x in t), n); self.assertEqual("No earlier meetings" in t, n == 0)
-        self.assertIn("26 Jan 2025", t)
+            for x in ("Leeds", "Atlético", "Sat 2 Jan", "12:30 PM", "Old Ground", "11th", "22nd", "Goal diff.", "Scored", "27", "18", "Conceded", "14", "25", "Last five"): self.assertIn(x, t)
+            m = self.images(c); self.assertEqual([m.count(f"match/{x}.png") for x in "WDL"], [4, 2, 4])       # WDLWW, LLDLW
+            self.assertEqual(sum(x.endswith((" 2025", " 2024", " 2023", " 2022", " 2021")) for x in t), n); self.assertEqual("No earlier meetings" in t, n == 0)
+            if n: self.assertIn("26 Jan 2025", t); self.assertIn("3", t)
+            for k in c:                                                            # no label runs into the next
+                if k.text in ("Place", "Points", "Goal diff.", "Scored", "Conceded"): self.assertLessEqual(int(self.sh(f'textw REG {k.px} "{k.text}"')), 1448 - k.left - k.right)
+        # the last hour: only the minutes
+        c = self.texts(self.draw("draw_view match:77", "2027-01-02 11:48")); self.assertIn("42 min", c); self.assertIn("Starts in", c); self.assertNotIn("12:30 PM", c)
+        os.remove(self.p("tmp/tableclock/match-77")); c = self.texts(self.draw("draw_view match:77")); self.assertIn("Loading...", c); self.assertIn("12:30 PM", c)
 
     def before(self, n):
         self.put(self.FILE, f"{epoch('2027-01-02 12:30')}|Leeds|Atlético|true|pre||||20270102||||1:eng.1|11|22|77\n")
