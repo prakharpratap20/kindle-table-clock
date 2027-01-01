@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 
 LINE, R, S = 4, 24, 4           # line width, corner radius, supersampling
 SIZES = [(902, h) for h in (464, 402, 212, 366, 586)] + [(1436, 174), (1436, 586)] + \
-        [(524, h) for h in (464, 330, 284, 242, 536, 342, 349, 708)]
+        [(524, h) for h in (464, 285, 286, 433, 876, 346, 348, 525, 1060)]
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "clock", "fonts", "frames")
 os.makedirs(OUT, exist_ok=True)
 for w, h in SIZES:

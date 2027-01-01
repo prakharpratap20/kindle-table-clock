@@ -7,7 +7,7 @@ Usage: tools/make_weather_icons.py [output folder]
 import math, os, sys
 from PIL import Image, ImageDraw
 
-SIZE, S, ST = 88, 8, 8          # final px, supersampling, stroke width
+SIZE, S, ST = 150, 8, 8          # final px, supersampling, stroke width
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "clock", "fonts", "weather")
 
@@ -74,3 +74,8 @@ i.save("snow")
 i = Icon(); i.cloud(-13)
 i.d.polygon([(p[0] * S, p[1] * S) for p in ((64, 77), (44, 99), (58, 99), (50, 118), (76, 92), (62, 92), (72, 77))], fill=0)
 i.save("thunder")
+
+# The water drop beside the humidity on the main screen, 34 x 50, beside the weather folder.
+d = Image.new("L", (34 * S, 50 * S), 255); g = ImageDraw.Draw(d)
+g.polygon([(17 * S, 0), (32 * S, 25 * S), (2 * S, 25 * S)], fill=0); g.ellipse([0, 16 * S, 34 * S - 1, 50 * S - 1], fill=0)
+d.resize((34, 50), Image.LANCZOS).save(os.path.join(os.path.dirname(OUT), "drop.png"))

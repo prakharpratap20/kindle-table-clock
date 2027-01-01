@@ -472,7 +472,7 @@ class Weather(ClockTest):
             name, ic = l.split("|")
             self.assertNotEqual(name, "—", c)
             with open(f"{CLOCK}/fonts/weather/{ic}.png", "rb") as f:
-                self.assertEqual(struct.unpack(">II", f.read(24)[16:]), (88, 88))
+                self.assertEqual(struct.unpack(">II", f.read(24)[16:]), (150, 150))
         self.assertEqual(self.sh('icon 42; icon ""'), "")
 
     def test_sun_by_day_moon_by_night(self):
@@ -490,35 +490,34 @@ class Weather(ClockTest):
             self.assertEqual(self.sh(times + "; ID=0; icon 0; ID=1; icon 0"), "clear-night\nclear-day")
         self.put("forecast.json", forecast(day=0)); self.sh("update_weather"); self.assertEqual(self.saved()["ID"], "0")
 
+    def width(self, c): return int(self.sh(f'textw MED {c.px} "{c.text.replace("−", "-")}"'))
+
     def test_card(self):
-        self.weather()
-        calls = self.draw("draw_cards", now="2026-12-31 10:00")
-        for s in ("8°", ".2", "Clear", "Humidity 77%", "6°", "20°", "now"): self.assertIn(s, self.texts(calls))
-        ic = [c for c in calls if c.kind == "image" and "/weather/" in c.file][0]
-        self.assertTrue(ic.file.endswith("clear-day.png"))
-        self.assertLessEqual(ic.x + 88, 1448); self.assertGreaterEqual(ic.y, 0)
-        cond = [c for c in calls if c.text == "Clear"][0]
-        self.assertLessEqual(ic.y + 80, cond.top + cond.px * 24 // 100)   # clear of the text below it
+        self.weather(); calls = self.draw("draw_cards", now="2026-12-31 10:00"); t = self.texts(calls)
+        for s in ("8°", ".2", "6°", "20°", "77%"): self.assertIn(s, t)
+        ic, drop = [c for c in calls if c.kind == "image" and ("/weather/" in c.file or "drop" in c.file)]
+        self.assertTrue(ic.file.endswith("clear-day.png")); self.assertTrue(os.path.exists(drop.file))
+
+    def test_card_is_centred_and_nothing_touches(self):
+        for w in (dict(T=8, TD="8.2"), dict(T=34, TD="34.5", LO=27, HI=41, HU=100), dict(T=-10, TD="-10.4", LO=-12, HI=-10, HU=100), dict(C=42)):
+            self.weather(**w); calls = self.draw("draw_cards")
+            by = lambda k: [c for c in calls if k(c)]
+            big, dec = by(lambda c: c.kind == "text" and c.px > 180)[0], by(lambda c: c.kind == "text" and c.text.startswith("."))[0]
+            ic = by(lambda c: c.kind == "image" and "/weather/" in c.file); right = max(big.left + self.width(big), dec.left + self.width(dec))
+            left = ic[0].x if ic else big.left
+            if ic: self.assertLessEqual(ic[0].x + 150, big.left)
+            self.assertGreaterEqual(left, 935); self.assertLessEqual(right, 1424 + 4); self.assertAlmostEqual((left + right) / 2, 1180, delta=6)
+            dash, = by(lambda c: c.kind == "box" and c.width == 36); drop, = by(lambda c: c.kind == "image" and "drop" in c.file)
+            lo, hi, hu = by(lambda c: c.kind == "text" and 40 <= c.px <= 80 and c.top > big.top + 60 and c is not dec)[:3]; self.assertTrue(hu.text.endswith("%"))
+            self.assertGreaterEqual(lo.left, 935); self.assertLess(lo.left + self.width(lo), dash.left); self.assertLess(dash.left + 36, hi.left)
+            self.assertLess(hi.left + self.width(hi), drop.x); self.assertLess(drop.x + 34, hu.left); self.assertLessEqual(hu.left + self.width(hu), 1424)
+            self.assertAlmostEqual((lo.left + hu.left + self.width(hu)) / 2, 1180, delta=3)
 
     def test_temperature_is_not_rounded(self):
         for t, whole, dec in ((8.2, "8°", ".2"), (8.96, "9°", ".0"), (24.6, "24°", ".6"), (7, "7°", ".0"), (-0.4, "−0°", ".4"), (-10.4, "−10°", ".4"), (-0.01, "0°", ".0")):
             self.put("forecast.json", forecast(t=t)); self.sh("update_weather")
             for what in ("draw_cards", "draw_view weather"):
-                self.assertEqual(self.texts([c for c in self.draw(what) if c.kind == "text" and c.px in (204, 81, 220, 88) and c.text not in ("Weather",)])[:2], [whole, dec], (t, what))
-
-    def test_decimal_fits_beside_the_condition(self):
-        for t, td in ((8, "8.2"), (24, "24.6"), (-10, "-10.4")):
-            self.weather(T=t, TD=td); calls = self.draw("draw_cards")
-            d = [c for c in calls if c.kind == "text" and c.text.startswith(".")][0]; cond = [c for c in calls if c.text == "Clear"][0]
-            self.assertLess(d.left + int(self.sh(f"textw MED {d.px} {d.text}")), cond.left)
-
-    def test_now_ring_stays_on_the_bar(self):
-        for t, lo, hi in ((8, 6, 20), (3, 6, 20), (25, 6, 20), (5, 5, 5), (-10, -12, -3)):
-            self.weather(T=t, LO=lo, HI=hi)
-            calls = self.draw("draw_cards"); ring = [c for c in calls if c.kind == "image" and c.file.endswith("ring.png")][0]
-            bar, = [c for c in calls if c.kind == "box" and c.height == 16]; ends = [c for c in calls if c.kind == "text" and c.px == 58]
-            self.assertLess(ends[0].left + int(self.sh(f'textw MED 58 "{ends[0].text}"')), bar.left); self.assertLess(bar.left + bar.width, ends[1].left)      # clear of the numbers
-            self.assertTrue(bar.left <= ring.x and ring.x + 56 <= bar.left + bar.width, (t, lo, hi, ring.x))
+                self.assertEqual(self.texts([c for c in self.draw(what) if c.kind == "text" and c.text in (whole, dec)])[:2], [whole, dec], (t, what))
 
     def test_below_zero_is_drawn(self):         # text starting with "-" would be an fbink option
         self.weather(T=-10, LO=-12, HI=-3)
@@ -538,7 +537,7 @@ class Weather(ClockTest):
 
     def test_old_weather_is_labelled_everywhere(self):
         self.weather(age=11000)
-        t = self.texts(self.draw()); self.assertIn("Updated 3 h ago", t); self.assertNotIn("Humidity 77%", t)
+        t = self.texts(self.draw()); self.assertIn("Updated 3 h ago", t); self.assertNotIn("77%", t)
         self.assertIn("Updated 3 h ago", self.texts(self.draw("draw_view weather")))
         self.weather(); self.assertNotIn("Updated", " ".join(self.texts(self.draw())))
 
@@ -720,7 +719,7 @@ class Touch(ClockTest):
         for x, y, v in ((400, 200, "time"), (400, 800, "calendar"), (1200, 150, "weather"), (1200, 500, "countdown"), (1200, 900, "holidays")):
             self.assertEqual(self.tap(x, y), v)
         self.assertEqual(self.tap(1200, 500, config="MIDDLE_CARD=aqi; AQI_SCALE=us"), "aqi")
-        self.assertEqual(self.tap(1200, 500, config="MIDDLE_CARD=aqi"), "holidays")      # air quality off: the holiday card takes its place
+        self.assertEqual(self.tap(1200, 600, config="MIDDLE_CARD=aqi"), "holidays")      # air quality off: two cards, half the height each
         self.assertEqual(self.tap(1200, 900, config="HOLIDAYS=off"), "countdown")      # it takes the place of the holidays
 
     def test_any_tap_goes_back(self):
@@ -812,6 +811,14 @@ class Frames(ClockTest):        # every section has a frame, and nothing is draw
                                                ("toi", "eng.1", "countdown", "off", 5), ("toi", "eng.1", "aqi", "india", 5), ("off", "off", "aqi", "off", 3)):
                 with self.subTest(news=news, matches=matches, mid=mid, hol=hol):
                     self.assertEqual(self.check(self.draw("draw_all", config=f"NEWS={news}; MATCHES={matches}; MIDDLE_CARD={mid}; HOLIDAYS={hol}; AQI_SCALE=off")), n)
+
+    def test_cards_are_equally_high(self):
+        for news in ("toi", "off"):
+            for mid, hol, n in (("countdown", "india", 3), ("countdown", "off", 2), ("aqi", "india", 2), ("aqi", "off", 1)):
+                c = [(c.y, struct.unpack(">II", open(c.file, "rb").read(24)[16:])[1]) for c in self.draw("draw_cards", config=f"NEWS={news}; MIDDLE_CARD={mid}; HOLIDAYS={hol}; AQI_SCALE=off") if c.kind == "image" and "/frames/" in c.file]
+                self.assertEqual(len(c), n); h = [x[1] for x in c]; self.assertLessEqual(max(h) - min(h), 2); self.assertEqual(h[0], h[-1])
+                self.assertEqual(c[0][0], 6); self.assertEqual(sum(c[-1]), 1066 if news == "off" else 882)
+                for a, b in zip(c, c[1:]): self.assertEqual(sum(a) + 10, b[0])
 
     def test_months_of_4_5_and_6_rows(self):
         for now in ("2027-02-10 10:00", "2027-01-10 10:00", "2027-05-10 10:00"):

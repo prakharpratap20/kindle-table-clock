@@ -110,12 +110,13 @@ layout() {
   else CDPX=54; CDOW=486; CROW=560
     case $ROWS in 4) CRH=120; CNPX=84; TODAY=104;; 5) CRH=98; CNPX=70; TODAY=86;; *) CRH=82; CNPX=58; TODAY=72;; esac
   fi
-  # Cards: what is in them starts at KX and is KW wide. Top and height of the frames; 0 = no such card.
-  KX=935; KW=489; KBIG=180
-  if [ "$NEWS" != off ]; then WH=330; WO=0; C2=346; C2H=284; C3=640; KBIG=164; else WH=342; WO=7; C2=358; C2H=349; C3=717; fi
-  C3H=$(( BOT - C3 ))
-  if [ "$MIDDLE_CARD" != countdown ] && [ "$AQI_SCALE" = off ]; then C3=$C2; C3H=$(( BOT - C2 )); C2H=0; fi
-  if [ ! -f "$HOLFILE" ]; then [ $C2H -gt 0 ] && C2H=$(( BOT - C2 )); C3H=0; fi
+  # Cards: equally high, whether three, two or one; what is in them is KW wide at most and centred.
+  # WH, C2H, C3H: heights of the frames, 0 = no such card; C2, C3: their tops (the first is at 6).
+  KX=935; KW=489
+  n=3; [ "$MIDDLE_CARD" != countdown ] && [ "$AQI_SCALE" = off ] && n=$(( n - 1 )); C2H=$(( n - 2 )); [ -f "$HOLFILE" ] || n=$(( n - 1 ))
+  WH=$(( (BOT - 6 - (n - 1) * 10) / n )); C2=$(( 6 + WH + 10 )); C3=$C2; C3H=0
+  if [ $C2H -gt 0 ]; then C2H=$(( n == 3 ? BOT - 6 - 20 - 2 * WH : WH )); C3=$(( C2 + C2H + 10 )); fi      # the middle one takes the odd pixel
+  [ -f "$HOLFILE" ] && C3H=$WH
 }
 
 # ---- Time + date (AM/PM lives in the date line so the digits stay centred) -------
@@ -912,16 +913,16 @@ draw_news() {
 refresh_news() { refresh $(( NY + 6 )) "$MG" $(( W - 2 * MG )) $(( NH - 12 )); }
 
 # ---- Cards: weather (with today's range), air quality, next holiday ------
-card_lines() { # card_lines TOP HEIGHT BIGFONT BIGPX BIGTEXT LINE1 LINE2: three left-aligned lines, centred in the card
+card_lines() { # card_lines TOP HEIGHT BIGFONT BIGPX BIGTEXT LINE1 LINE2: three lines, centred in the card
   _c=$1; _ch=$2; shift 2; _p=$(fitpx MED "$2" "$KW" "$3")
   _a=74; _b=64; _g=$(( _p * 20 / 100 + 12 ))       # text px of the two small lines; room below the big one for a "y"
   _h=$(( _p * 556 / 1000 + _g + _a * 556 / 1000 + 24 + _b * 556 / 1000 ))   # glyph heights + gaps
   _y=$(( _c + (_ch - _h) / 2 - 4 + _p * 556 / 1000 ))    # the baseline of each line in turn
-  txt "$1" "$_p" $(( _y - _p * 794 / 1000 )) "$KX" 0 l "$3"
+  txt "$1" "$_p" $(( _y - _p * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$3"
   _y=$(( _y + _g + _a * 556 / 1000 )); _q=$(fitpx MED $_a "$KW" "$4")
-  [ -n "$4" ] && txt "$MED" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" 0 l "$4"
+  [ -n "$4" ] && txt "$MED" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$4"
   _y=$(( _y + 24 + _b * 556 / 1000 )); _q=$(fitpx REG $_b "$KW" "$5")
-  [ -n "$5" ] && txt "$REG" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" 0 l "$5"
+  [ -n "$5" ] && txt "$REG" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$5"
 }
 big_temp() { # big_temp PX TOP LEFT: "8.2°" with a small decimal under the degree sign, so it is no wider than "8°"; sets tw
   tt=${TD%.*}; tw=$(textw MED "$1" "${tt}°"); _d=$(( $1 * 2 / 5 ))
@@ -933,22 +934,21 @@ draw_cards() {
   panel 6 "$FR" "$FRW" "$WH"
   [ $C2H -gt 0 ] && panel "$C2" "$FR" "$FRW" "$C2H"
   [ $C3H -gt 0 ] && panel "$C3" "$FR" "$FRW" "$C3H"
-  # weather: temperature, condition and humidity, then a low-high bar with "now"
+  # weather: symbol and temperature, then low - high and humidity
   if [ -n "$T" ]; then
-    big_temp 204 $(( WO + 35 )) "$KX"
-    cx=$(( KX + tw + 26 )); cond=$(condition "$C"); p=$(fitpx MED 72 $(( KX + KW - cx )) "$cond")
-    txt "$MED" "$p" $(( WO + 142 - p * 794 / 1000 )) "$cx" 0 l "$cond"
-    hum="Humidity ${HU}%"; [ -n "$STALE" ] && hum="Updated $STALE"; p=$(fitpx REG 56 $(( KX + KW - cx )) "$hum"); txt "$REG" "$p" $(( WO + 197 - p * 794 / 1000 )) "$cx" 0 l "$hum"
-    ic=$(icon "$C"); [ -n "$ic" ] && img "$DIR/fonts/weather/$ic.png" $(( KX + KW - 88 )) $(( WO + 14 ))   # top right corner
-    by=$(( WO + 258 )); lw=$(textw MED 58 "${LO}°"); rw=$(textw MED 58 "${HI}°"); bx0=$(( KX + lw + 20 )); bx1=$(( KX + KW - rw - 20 ))
-    txt "$MED" 58 $(( by - 30 )) "$KX" 0 l "${LO}°"
-    txt "$MED" 58 $(( by - 30 )) $(( KX + KW - rw )) 0 l "${HI}°"
-    box $(( by - 8 )) "$bx0" $(( bx1 - bx0 )) 16 BLACK
-    t=$T; [ "$t" -lt "$LO" ] && t=$LO; [ "$t" -gt "$HI" ] && t=$HI
-    r0=$(( bx0 + 28 )); r1=$(( bx1 - 28 ))           # keep the ring inside the bar, clear of the labels
-    if [ "$HI" -gt "$LO" ]; then px=$(( r0 + (r1 - r0) * (t - LO) / (HI - LO) )); else px=$(( (r0 + r1) / 2 )); fi
-    img "$DIR/fonts/ring.png" $(( px - 28 )) $(( by - 28 ))
-    txt "$REG" 46 $(( by + 26 )) $(( px - 70 )) $(( W - px - 70 )) c "now"
+    y=$(( 6 + (WH - 226) / 2 )); ic=$(icon "$C"); iw=0; [ -n "$ic" ] && iw=176        # the symbol (150) and the gap after it
+    p=$(fitpx MED 244 $(( KW - iw )) "${TD%.*}°"); x=$(( KX + (KW - iw - $(textw MED "$p" "${TD%.*}°")) / 2 ))
+    [ -n "$ic" ] && img "$DIR/fonts/weather/$ic.png" "$x" $(( y - 7 ))
+    big_temp "$p" $(( y + 136 - p * 794 / 1000 )) $(( x + iw ))
+    if [ -n "$STALE" ]; then t="Updated $STALE"; p=$(fitpx MED 80 "$KW" "$t"); txt "$MED" "$p" $(( y + 226 - p * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$t"
+    else
+      p=80      # low, a dash (36 and 2 x 20), high, a gap (50), the drop (34 and 14), humidity
+      while :; do lw=$(textw MED $p "${LO}°"); rw=$(textw MED $p "${HI}°"); t=$(( lw + rw + 174 + $(textw MED $p "${HU}%") )); [ $t -le "$KW" ] || [ $p -le 40 ] && break; p=$(( p - 4 )); done
+      x=$(( KX + (KW - t) / 2 )); t=$(( y + 226 - p * 794 / 1000 ))
+      txt "$MED" $p $t $x 0 l "${LO}°"; x=$(( x + lw + 20 )); box $(( y + 202 )) $x 36 7 BLACK; x=$(( x + 56 ))
+      txt "$MED" $p $t $x 0 l "${HI}°"; x=$(( x + rw + 50 )); img "$DIR/fonts/drop.png" $x $(( y + 177 ))
+      txt "$MED" $p $t $(( x + 48 )) 0 l "${HU}%"
+    fi
   else
     card_lines 6 "$WH" "$MED" 180 "--°" "Weather needs Wi-Fi" ""
   fi
@@ -956,7 +956,7 @@ draw_cards() {
   if [ "$MIDDLE_CARD" = countdown ]; then
     draw_countdown
   elif [ -n "$AQI" ]; then
-    card_lines "$C2" "$C2H" "$MED" $KBIG "AQI $AQI" "$AQICAT" "${PM25:+PM2.5 $PM25}"
+    card_lines "$C2" "$C2H" "$MED" 164 "AQI $AQI" "$AQICAT" "${PM25:+PM2.5 $PM25}"
   fi
   # next holiday
   if [ -f "$HOLFILE" ]; then
@@ -982,7 +982,7 @@ countdown() { # sets CY CM CD (the day) and CIN (days away); fails if none is se
   [ "$CIN" -ge 0 ]
 }
 draw_countdown() {
-  if ! countdown; then card_lines "$C2" "$C2H" "$MED" $KBIG "Countdown" "Tap to pick a day" ""; return; fi
+  if ! countdown; then card_lines "$C2" "$C2H" "$MED" 164 "Countdown" "Tap to pick a day" ""; return; fi
   cday="$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$CY" "$CM" "$CD") + 1 ))) $CD $(echo "$MONS" | cut -d' ' -f"$CM") $CY"
   hn=""; [ -f "$HOLFILE" ] && hn=$(grep "^$(printf '%04d-%02d-%02d' "$CY" "$CM" "$CD") " "$HOLFILE" | head -1 | cut -d' ' -f2-)
   case $CIN in
@@ -994,7 +994,7 @@ draw_countdown() {
     sub="$wk week"; [ $wk -gt 1 ] && sub="${sub}s"
     [ $dd -gt 0 ] && { sub="$sub, $dd day"; [ $dd -gt 1 ] && sub="${sub}s"; }
   fi
-  card_lines "$C2" "$C2H" "$MED" $KBIG "$big" "$cday" "$sub"
+  card_lines "$C2" "$C2H" "$MED" 164 "$big" "$cday" "$sub"
 }
 
 # ---- Full-screen views: tap a section of the screen to see more ----------

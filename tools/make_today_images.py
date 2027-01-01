@@ -28,9 +28,4 @@ for name, (size, px) in SIZES.items():
         d.rounded_rectangle((0, 0, size * S - 1, size * S - 1), radius=round(11 * size / 72) * S, fill=0)
         d.text((size * S / 2, size * S / 2), str(n), font=font, fill=255, anchor="mm")
         im.resize((size, size), Image.LANCZOS).save(FONTS / "today" / f"{name}-{n}.png")
-# the "now" marker on the weather card's temperature bar: a ring, white inside
-S = 4; R = 56
-im = Image.new("L", (R * S, R * S), 255); d = ImageDraw.Draw(im)
-d.ellipse((0, 0, R * S - 1, R * S - 1), fill=0); d.ellipse((10 * S, 10 * S, (R - 10) * S - 1, (R - 10) * S - 1), fill=255)
-im.resize((R, R), Image.LANCZOS).save(FONTS / "ring.png")
 print("done")
