@@ -20,6 +20,7 @@ MATCHES_EVERY=21600                      # seconds between fixture list checks (
 NEWS_EVERY=1800                          # seconds between news checks
 WEATHER_EVERY=900                        # seconds between weather checks
 FLASH_EVERY=30                           # full flashing refresh every N minutes
+SLIDE_EVERY=10                           # seconds each page of the news stays, when the news is open
 VIEW_TIMEOUT=45                          # seconds a full-screen view stays (not the big clock: it stays until tapped)
 ROT=2                                    # framebuffer rotation: landscape, Kindle turned a quarter turn (3 = upright)
 
@@ -57,7 +58,6 @@ NEWSSHOWN=/tmp/tableclock.news             # the story on the screen, the same w
 WEATHER_OK=$DIR/weather_ok               # time (epoch) of the last weather fetch that worked
 READING=/tmp/tableclock.reading          # the stories as they were when one was opened
 READAT=/tmp/tableclock.readat            # "STORY PAGE" to show of them; no file = the one on the main screen
-READNOW=/tmp/tableclock.readnow          # "STORY PAGE PAGES STORIES" on the screen now (view_story -> touch)
 NEWS_OK=$DIR/news_ok                       # when a news source last answered
 BEAT=/tmp/tableclock.beat                # + -NAME: when a background loop last went round (see watch_over)
 HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
@@ -1618,7 +1618,8 @@ view_countdown() {
   done
 }
 
-view_story() { # a story from the news in large text, if need be on more pages; buttons for the one before and the next
+view_story() { # a story from the news in large text, if need be on more pages; the stories follow each other (next_slide).
+  # RSTORY RPAGE RPAGES RSTORIES: what is on the screen
   if [ ! -s "$READAT" ]; then      # just opened: with the story (or message) that was on the screen
     x=$(cat "$NEWSSHOWN" 2>/dev/null); n=""; [ -n "$x" ] && n=$(grep -nxF -- "$x" "$NEWSFILE" 2>/dev/null | head -n 1 | cut -d: -f1)
     { [ -z "$n" ] && [ -n "$x" ] && echo "$x"; cat "$NEWSFILE" 2>/dev/null; } > "$READING"; echo "${n:-1} 1" > "$READAT"
@@ -1627,38 +1628,34 @@ view_story() { # a story from the news in large text, if need be on more pages; 
   IFS='|' read -r RTIME RSRC t sum <<EOT
 $(sed -n "${n}p" "$READING")
 EOT
-  [ -n "$t" ] || { txt "$MED" 72 500 0 0 c "News needs Wi-Fi"; echo "1 1 1 0" > "$READNOW"; return; }
-  draw_reading; panel 158 6 1436 800
+  [ -n "$t" ] || { txt "$MED" 72 500 0 0 c "News needs Wi-Fi"; RSTORY=1; RPAGE=1; RPAGES=1; RSTORIES=0; return; }
+  panel 158 6 1436 908
   # The largest size at which it all fits; when even the smallest is too large, the rest goes on other pages.
   b=""; c=0; gap=0; [ -n "$sum" ] && gap=48
   for p in 124 116 108 100 92 88 84; do
     [ -n "$sum" ] && [ $p -gt 108 ] && continue
     q=$(( p * 8 / 7 )); a=$(wraps SEMI $q 1360 99 "$t"); z=$(( $(echo "$a" | wc -l) * q * 104 / 100 + gap ))
     [ -n "$sum" ] && { b=$(wraps REG $p 1360 99 "$sum"); c=$(echo "$b" | wc -l); }
-    lh=$(( p * 110 / 100 )); [ $(( z + c * lh )) -le 772 ] && break
+    lh=$(( p * 110 / 100 )); [ $(( z + c * lh )) -le 880 ] && break
   done
-  f=$(( (772 - z) / lh )); [ $f -lt 1 ] && f=1; r=$(( 772 / lh ))         # lines on the first page and on the others
+  f=$(( (880 - z) / lh )); [ $f -lt 1 ] && f=1; r=$(( 880 / lh ))         # lines on the first page and on the others
   pages=1; [ $c -gt $f ] && pages=$(( 1 + (c - f + r - 1) / r )); [ "$k" -gt $pages ] && k=$pages
   if [ "$k" = 1 ]; then
     [ $c -gt $f ] && { c=$f; b=$(echo "$b" | head -n $f); }
-    y=$(( 158 + (800 - z - c * lh) / 2 ))
+    y=$(( 158 + (908 - z - c * lh) / 2 ))
     while IFS= read -r x; do txt "$SEMI" $q "$y" 44 0 l "$x"; y=$(( y + q * 104 / 100 )); done <<EOT
 $a
 EOT
     [ -n "$sum" ] && { box $(( y + 20 )) 44 1360 3 BLACK; y=$(( y + gap )); }
   else
     b=$(echo "$b" | sed -n "$(( f + (k - 2) * r + 1 )),$(( f + (k - 1) * r ))p"); c=$(echo "$b" | wc -l)
-    y=$(( 158 + (800 - c * lh) / 2 ))
+    y=$(( 158 + (908 - c * lh) / 2 ))
   fi
   [ -n "$b" ] && while IFS= read -r x; do txt "$REG" $p "$y" 44 0 l "$x"; y=$(( y + lh )); done <<EOT
 $b
 EOT
-  if [ $(( m * pages )) -gt 1 ]; then      # see on_tap
-    panel 968 6 713 98; panel 968 729 713 98
-    [ "$k" -lt $pages ] && x="Read on" || x=Next
-    txt "$SEMI" 66 983 6 $(( W - 719 )) c "Previous"; txt "$SEMI" 66 983 729 6 c "$x"
-  fi
-  echo "$n $k $pages $m" > "$READNOW"
+  RSTORY=$n; RPAGE=$k; RPAGES=$pages; RSTORIES=$m
+  [ $pages -gt 1 ] && RSRC="$RSRC  ·  $k/$pages"; draw_reading
 }
 draw_reading() { # the top of that page: the time, the source, how old it is; drawn again every minute
   [ -n "$RTIME" ] || return 0                # no news at all
@@ -1667,13 +1664,10 @@ draw_reading() { # the top of that page: the time, the source, how old it is; dr
   txt "$BEBAS" 150 8 40 0 l "$x"; txt "$SEMI" 72 40 0 0 c "$RSRC"
   x=$(ago "$RTIME"); txt "$REG" 72 40 $(( 1408 - $(textw REG 72 "$x") )) 0 l "$x"; OVER=""
 }
-turn_page() { # turn_page SX SY: a tap while reading -> story | main
-  [ "$2" -ge 958 ] && read -r n k pages m < "$READNOW" 2>/dev/null && [ $(( m * pages )) -gt 1 ] || { echo main; return; }
-  if [ "$1" -ge 724 ]; then
-    if [ "$k" -lt "$pages" ]; then k=$((k + 1)); else k=1; n=$(( n % m + 1 )); fi
-  elif [ "$k" -gt 1 ]; then k=$((k - 1))
-  else n=$(( (n + m - 2) % m + 1 )); fi
-  echo "$n $k" > "$READAT.$$" && mv "$READAT.$$" "$READAT"; echo story
+next_slide() { # the next page or story; after the last one start again, with the news of now
+  if [ "$RPAGE" -lt "$RPAGES" ]; then echo "$RSTORY $((RPAGE + 1))"
+  elif [ "$RSTORY" -lt "$RSTORIES" ]; then echo "$((RSTORY + 1)) 1"
+  else { trouble; cat "$NEWSFILE" 2>/dev/null; } > "$READING"; echo "1 1"; fi > "$READAT"
 }
 
 draw_view() { # draw_view NAME: one of the full-screen views
@@ -1744,7 +1738,6 @@ on_tap() { # $1,$2 raw touch position
         *) v=main;;
       esac
     elif [ "$cur" != main ]; then v=main
-      [ "$cur" = story ] && v=$(turn_page "$sx" "$sy")
       case "$cur" in match:*)              # its button opens the league's table
         l=$(awk -F'|' -v e="${cur#*:}" '$16 == e { sub(/^[^:]*:/, "", $13); print $13; exit }' "$MATCHFILE" 2>/dev/null)
         [ -n "$l" ] && [ "$sx" -lt 480 ] && [ "$sy" -ge 980 ] && v=league:$l;;
@@ -1992,6 +1985,7 @@ while [ ! -f "$STOP" ]; do
     else VIEW=$v; VIEWAT=$(date +%s); draw_view "$VIEW"; fi
     echo "$VIEW" > "$VIEWCUR"
     if [ "$was" = "$VIEW" ]; then refresh; else refresh flash; fi   # paging in the picker: no flash
+    SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
     case "$VIEW" in match:*) MID=${VIEW#*:}; MNEXT=0; for x in "$MPAGE"-*; do [ "$x" = "$MPAGE-$MID" ] || rm -f "$x"; done;; esac
     log "view: $VIEW ($(( $(date +%s) - t0 )) s)"
   fi
@@ -2006,6 +2000,10 @@ while [ ! -f "$STOP" ]; do
     x=""; [ -f "$MPAGE-$MID" ] && read -r x < "$MPAGE-$MID"
     [ "$x" = "$MPT" ] || { t0=$now; draw_view "$VIEW"; refresh; log "match page updated ($(( $(date +%s) - t0 )) s)"; };;
   esac
+  if [ "$VIEW" = story ] && [ "$(date +%s)" -ge "${SLIDEAT:-0}" ]; then
+    SLIDEAT=$(( $(date +%s) + SLIDE_EVERY )); next_slide; draw_view story; SLIDES=$(( ${SLIDES:-0} + 1 ))
+    if [ $((SLIDES % 6)) -eq 0 ]; then refresh flash; else refresh; fi      # a flash now and then, against ghosts
+  fi
   # Views go back by themselves after VIEW_TIMEOUT; the big clock and a story stay until tapped.
   case "$VIEW" in story) VIEWAT=$(date +%s);; esac
   if [ "$VIEW" != main ] && [ "$VIEW" != time ] && [ $(( $(date +%s) - VIEWAT )) -ge "$VIEW_TIMEOUT" ]; then
