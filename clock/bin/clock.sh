@@ -1828,17 +1828,18 @@ trouble() { # what only the owner can solve, as a story for the news section (se
     echo "$_n|Clock|No internet since $([ $((_n - _o)) -ge 72000 ] && echo "$3 $(echo "$MONS" | cut -d' ' -f"$2"), ")$(hm "$4")|The weather, matches and news can't be updated. The clock keeps trying to connect by itself. If this lasts, check the Wi-Fi router."
   fi
 }
-http_time() { # http_time URL -> the time of that server (epoch)
-  curl -sI -m 10 "$1" 2>/dev/null | tr -d '\r' | awk "$UTC_EPOCH"'
+time_off() { # time_off URL -> twice the seconds that server is ahead of us (it answers halfway through the request)
+  _n=$(date +%s); _s=$(curl -sI -m 10 "$1" 2>/dev/null | tr -d '\r' | awk "$UTC_EPOCH"'
     tolower($1) == "date:" && $6 ~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ && (m = index("JanFebMarAprMayJunJulAugSepOctNovDec", $4)) {
-      printf "%d\n", ep(sprintf("%04d-%02d-%02dT%s", $5, (m + 2) / 3, $3, $6)) + substr($6, 7, 2); exit }'
+      printf "%d\n", ep(sprintf("%04d-%02d-%02dT%s", $5, (m + 2) / 3, $3, $6)) + substr($6, 7, 2); exit }')
+  [ -n "$_s" ] && echo $(( 2 * _s - _n - $(date +%s) ))
 }
 check_time() { # once an hour: correct the Kindle's time if two servers agree that it is 3 seconds off or more
   _n=$(date +%s); [ $((_n - ${TIMEAT:-0})) -ge 3600 ] || [ "$_n" -lt "${TIMEAT:-0}" ] || return 0
-  _a=$(http_time http://api.open-meteo.com/); [ -n "$_a" ] || return 0
-  _a=$(( _a - $(date +%s) )); _b=$(http_time http://site.api.espn.com/); [ -n "$_b" ] || return 0
-  _b=$(( _b - $(date +%s) )); TIMEAT=$_n
-  _d=$((_a - _b)); [ ${_d#-} -le 3 ] && [ ${_a#-} -ge 3 ] && [ ${_b#-} -ge 3 ] || return 0
+  _a=$(time_off http://api.open-meteo.com/); [ -n "$_a" ] || return 0
+  _b=$(time_off http://site.api.espn.com/); [ -n "$_b" ] || return 0
+  TIMEAT=$_n; _d=$((_a - _b)); [ ${_d#-} -le 6 ] && [ ${_a#-} -ge 5 ] && [ ${_b#-} -ge 5 ] || return 0
+  _a=$(( (_a + 1000001) / 2 - 500000 ))     # half of it, rounded up: setting the time starts a new second
   if date -s "@$(( $(date +%s) + _a ))" >/dev/null 2>&1; then
     date +%s > /tmp/tableclock.alive.t && mv /tmp/tableclock.alive.t /tmp/tableclock.alive      # not a frozen clock
     for _h in weather matches news sync; do [ -f "$BEAT-$_h" ] && beat $_h; done

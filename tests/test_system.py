@@ -188,7 +188,7 @@ class WatchOver(ClockTest):
         return self.sh('date() { if [ "$1" = -s ]; then echo "$2" > "$BOX/set"; else command date "$@"; fi; }; check_time; check_time', now)
 
     def test_wrong_time_is_corrected(self):
-        for a, b, want in ((8, 8, 8), (9, 8, 9), (-3700, -3699, -3700), (2, 2, None), (0, 0, None), (8, 90, None), (8, 1, None), (None, 8, None), (8, None, None)):
+        for a, b, want in ((8, 8, 8), (9, 8, 9), (-3700, -3699, -3700), (3, 3, 3), (-3, -3, -3), (2, 2, None), (0, 0, None), (8, 90, None), (8, 1, None), (None, 8, None), (8, None, None)):
             for now in ("2026-12-31 06:30", "2028-02-29 23:59"):
                 if os.path.exists(self.p("set")): os.remove(self.p("set"))
                 out = self.time(a, b, now); self.assertEqual(self.get("set"), None if want is None else f"@{int(self.env(now)['FAKE_NOW']) + want}\n", (a, b))
