@@ -64,10 +64,10 @@ log() { echo "$(date +%H:%M:%S) $*"; }
 
 # ---- Drawing primitives (all draw without refreshing; refresh() shows them) --
 W=1448; H=1072                           # the screen, in landscape
-# txt FONT PX TOP LEFT RIGHT ALIGN(l|c) TEXT [white|over]   (over: without the white box behind it)
+# txt FONT PX TOP LEFT RIGHT ALIGN(l|c) TEXT [white]
 txt() {
   _c=""; [ "$6" = c ] && _c=-m
-  _w=""; case "$8" in white) _w="-C WHITE -O";; over) _w=-O;; esac
+  _w=""; [ "$8" = white ] && _w="-C WHITE -O"
   _s=$7; case "$_s" in -*) _s="−${_s#-}";; esac   # a leading "-" (-5°) would be read as an option
   "$FBINK" -q -b $_c $_w -t regular="$1",px=$2,top=$3,left=$4,right=$5 "$_s"
 }
@@ -86,19 +86,20 @@ num() { _n=$1; while [ "${_n#0}" != "$_n" ] && [ ${#_n} -gt 1 ]; do _n=${_n#0}; 
 layout() {
   # Left: time at the top, date, then the month (no header). Right: cards for
   # weather, air quality and the next holiday, separated by thin lines.
-  LW=897; MG=56                                   # left column width, outer margin
-  TL=0; TR=$LW; TP=526; TTOP=0; DTOP=422; DPX=58; DIC=42  # time digits start 84 px down
-  CELL=109; CX=66; CDOW=519; CDPX=48; CROW=593
+  LW=914; MG=24                                   # left column width, outer margin
+  TTOP=22; DIGW=200; COLW=94                      # the time: its digits are images (fonts/time), this wide
+  DTOP=392; DPX=66; DIC=49                        # the date: top, text px, its symbol
+  NLINE=476                                       # the line under the date, when there is news
+  CELL=120; CX=37; CDOW=486; CDPX=54; CROW=560
   # Calendar rows this month (4-6) decide the size of the dates.
   _y=$(date +%Y); _m=$(num "$(date +%m)")
   ROWS=$(( ($(slot1 "$_y" "$_m") + $(mdays "$_y" "$_m") + 6) / 7 ))
-  case $ROWS in 4) CRH=105; CNPX=74; TODAY=90;; 5) CRH=84; CNPX=60; TODAY=74;; *) CRH=70; CNPX=50; TODAY=62;; esac
-  NLINE=508                                       # news: the line above it, under the date
-  KX=947; KW=445; KH=320                          # cards: left edge, width, height
+  case $ROWS in 4) CRH=120; CNPX=84; TODAY=104;; 5) CRH=98; CNPX=70; TODAY=86;; *) CRH=82; CNPX=58; TODAY=72;; esac
+  KX=935; KW=489; KY=20; KH=346                   # cards: left edge, width, top of the first, height
   # With matches on, only this week is shown (always at the 4-row size), then two matches below a line level with the cards'.
   if [ "$MATCHES" != off ]; then
-    ROWS=4; CNPX=74; TODAY=90; CDOW=512; CROW=574; CRH=90; MLINE=$(( MG + 2 * KH )); MRH=158
-    LOGOS=$DIR/fonts/logos; LOGOW=150; LOGOH=240; LIVEW=92; CREST=52   # logos are optional, left of the matches
+    ROWS=4; CNPX=84; TODAY=104; CRH=104; MLINE=$(( KY + 2 * KH )); MRH=172
+    LOGOS=$DIR/fonts/logos; LOGOW=175; LOGOH=280; LIVEW=108; CREST=62   # logos are optional, left of the matches
   fi
 }
 
@@ -107,15 +108,20 @@ draw_time() {
   if [ "$H24" = 1 ]; then hh=$(date +%H); ap=""; else hh=$(num "$(date +%I)"); ap="  ·  $(date +%p)"; fi
   mm=$(date +%M)
   T="$hh:$mm"
-  box "$TTOP" "$TL" $(( TR - TL )) $(( DTOP + DPX - TTOP + 10 )) WHITE
-  txt "$BEBAS" "$TP" "$TTOP" "$TL" $(( W - TR )) c "$T" over   # its box would reach below the date
+  box 0 0 "$LW" $(( DTOP + DPX + 10 )) WHITE
+  x=$(( (LW - (${#T} - 1) * DIGW - COLW) / 2 ))
+  while [ -n "$T" ]; do
+    c=${T%"${T#?}"}; T=${T#?}
+    if [ "$c" = : ]; then img "$DIR/fonts/time/colon.png" "$x" "$TTOP"; x=$(( x + COLW ))
+    else img "$DIR/fonts/time/$c.png" "$x" "$TTOP"; x=$(( x + DIGW )); fi
+  done
   # calendar symbol, then the date, centred together
   dl="$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"
-  x=$(( TL + (TR - TL - DIC - 18 - $(textw SEMI "$DPX" "$dl")) / 2 ))
-  img "$DIR/fonts/calendar.png" "$x" $(( DTOP + 8 ))
-  txt "$SEMI" "$DPX" "$DTOP" $(( x + DIC + 18 )) 0 l "$dl"
+  p=$(fitpx SEMI "$DPX" $(( LW - 2 * MG - DIC - 18 )) "$dl"); x=$(( (LW - DIC - 18 - $(textw SEMI "$p" "$dl")) / 2 ))
+  img "$DIR/fonts/calendar.png" "$x" $(( DTOP + 9 ))
+  txt "$SEMI" "$p" $(( DTOP + (DPX - p) * 794 / 1000 )) $(( x + DIC + 18 )) 0 l "$dl"
 }
-refresh_time() { refresh "$TTOP" "$TL" $(( TR - TL )) $(( DTOP + DPX - TTOP + 10 )); }
+refresh_time() { refresh 0 0 "$LW" $(( DTOP + DPX + 10 )); }
 # ---- Weather --------------------------------------------------------------------
 fetch() { # fetch URL [timeout]
   if command -v curl >/dev/null 2>&1; then curl -s -m "${2:-25}" "$1"
@@ -752,23 +758,23 @@ draw_week() { # the row of dates of this week; it can reach into the month befor
 draw_live() { # under a live match: badge and minute, with each team's latest scorer on its side, or possession
   case "${ps:-0}" in 0|100) ps="";; esac             # not known yet
   [ -n "$sh$sa$ps" ] && [ "$at" = "Half time" ] && at=HT
-  ty=$(( y + 72 )); bw=$(( LIVEW + 16 + $(textw REG 50 "$at") )); x=$(( ml + (mw - bw) / 2 ))
+  bw=$(( LIVEW + 16 + $(textw REG 58 "$at") )); x=$(( ml + (mw - bw) / 2 ))
   if [ -n "$ps" ]; then                               # 58% [bar] 42%, right of the minute
-    bar=$(( mw - bw - 34 - 180 )); [ $bar -gt 220 ] && bar=220
-    x=$(( ml + (mw - bw - 34 - 180 - bar) / 2 )); bx=$(( x + bw + 34 )); f=$(( bar * ps / 100 ))
-    txt "$REG" 42 $(( ty + 4 )) "$bx" 0 l "$ps%"; txt "$REG" 42 $(( ty + 4 )) $(( bx + bar + 104 )) 0 l "$(( 100 - ps ))%"
-    box $(( y + 92 )) $(( bx + 88 )) "$bar" 12 BLACK; box $(( y + 94 )) $(( bx + 88 + f )) $(( bar - f - 2 )) 8 WHITE
+    bar=$(( mw - bw - 34 - 214 )); [ $bar -gt 220 ] && bar=220
+    x=$(( ml + (mw - bw - 34 - 214 - bar) / 2 )); bx=$(( x + bw + 34 )); f=$(( bar * ps / 100 ))
+    txt "$REG" 50 $(( y + 102 )) "$bx" 0 l "$ps%"; txt "$REG" 50 $(( y + 102 )) $(( bx + bar + 122 )) 0 l "$(( 100 - ps ))%"
+    box $(( y + 120 )) $(( bx + 104 )) "$bar" 12 BLACK; box $(( y + 122 )) $(( bx + 104 + f )) $(( bar - f - 2 )) 8 WHITE
   else
     sw=$(( (mw - bw) / 2 - 24 ))                      # room on each side
     [ -n "$sh" ] && draw_scorer "$ml" "$sh"
     [ -n "$sa" ] && draw_scorer $(( ml + mw - sw )) "$sa"
   fi
-  img "$DIR/fonts/live.png" "$x" $(( y + 78 )); txt "$REG" 50 "$ty" $(( x + LIVEW + 16 )) 0 l "$at"
+  img "$DIR/fonts/live.png" "$x" $(( y + 103 )); txt "$REG" 58 $(( y + 96 )) $(( x + LIVEW + 16 )) 0 l "$at"
 }
 draw_scorer() { # draw_scorer LEFT NAME-AND-MINUTE, centred in sw
-  t=$2; p=$(fitpx REG 42 "$sw" "$(plain "$t")")
-  [ "$p" -lt 30 ] && { t=$(echo "$t" | sed 's/^\([A-Z]\)[^ -]*-/\1-/'); p=$(fitpx REG 42 "$sw" "$(plain "$t")"); }   # Williams-Barnett -> W-Barnett
-  txt "$REG" "$p" $(( ty + (50 - p) / 2 )) "$1" $(( W - $1 - sw )) c "$t"
+  t=$2; p=$(fitpx REG 46 "$sw" "$(plain "$t")")
+  [ "$p" -lt 30 ] && { t=$(echo "$t" | sed 's/^\([A-Z]\)[^ -]*-/\1-/'); p=$(fitpx REG 46 "$sw" "$(plain "$t")"); }   # Williams-Barnett -> W-Barnett
+  txt "$REG" "$p" $(( y + 142 - p * 794 / 1000 )) "$1" $(( W - $1 - sw )) c "$t"
 }
 plain() { # without accents, for textw, which only knows ASCII
   echo "$1" | sed 's/á/a/g; s/à/a/g; s/â/a/g; s/ã/a/g; s/ä/a/g; s/å/a/g; s/ă/a/g; s/ą/a/g; s/é/e/g; s/è/e/g; s/ê/e/g; s/ë/e/g; s/ę/e/g; s/ě/e/g; s/ė/e/g; s/í/i/g; s/ì/i/g; s/î/i/g; s/ï/i/g; s/ı/i/g; s/ó/o/g; s/ò/o/g; s/ô/o/g; s/õ/o/g; s/ö/o/g; s/ø/o/g; s/ő/o/g; s/ú/u/g; s/ù/u/g; s/û/u/g; s/ü/u/g; s/ů/u/g; s/ű/u/g; s/ñ/n/g; s/ń/n/g; s/ň/n/g; s/ç/c/g; s/ć/c/g; s/č/c/g; s/š/s/g; s/ş/s/g; s/ș/s/g; s/ś/s/g; s/ž/z/g; s/ź/z/g; s/ż/z/g; s/ý/y/g; s/ÿ/y/g; s/ł/l/g; s/ğ/g/g; s/Á/A/g; s/À/A/g; s/Â/A/g; s/Ã/A/g; s/Ä/A/g; s/Å/A/g; s/É/E/g; s/È/E/g; s/Ê/E/g; s/Ó/O/g; s/Ò/O/g; s/Ô/O/g; s/Ö/O/g; s/Ø/O/g; s/Ú/U/g; s/Ü/U/g; s/Š/S/g; s/Ş/S/g; s/Ś/S/g; s/Ž/Z/g; s/Ż/Z/g; s/Ç/C/g; s/Ć/C/g; s/Č/C/g'
@@ -779,32 +785,33 @@ draw_matches() { # the next two matches, under the week, beside the league's log
   echo "$MSHOWN" | cut -d'|' -f10 | tr '\n' '|' > "$SHOWN"
   if [ -z "$MSHOWN" ]; then
     [ -f "$MATCHFILE" ] && t="No matches scheduled" || t="Matches need Wi-Fi"
-    txt "$MED" 56 $(( MLINE + MRH - 28 )) "$TL" $(( W - TR )) c "$t"; return
+    txt "$MED" 64 $(( MLINE + MRH - 30 )) 0 $(( W - LW )) c "$t"; return
   fi
-  y=$(( MLINE + 22 )); ml=$MG
+  y=$(( MLINE + 3 )); ml=$MG
   # One logo when both matches are of the same league, else a small one beside each.
   lg=$(echo "$MSHOWN" | cut -d'|' -f7 | sort -u); mixed=0
   case "$lg" in *"
 "*) mixed=1; echo "$MSHOWN" | cut -d'|' -f7 | tr '\n' '|' > "$ICONS"
-      for l in $lg; do [ -f "$LOGOS/$l-small.png" ] && ml=$(( MG + LOGOW + 24 )); done;;
+      for l in $lg; do [ -f "$LOGOS/$l-small.png" ] && ml=$(( MG + LOGOW + 22 )); done;;
     *) l="$LOGOS/${lg:-${MATCHES%% *}}.png"
-       [ -f "$l" ] && { img "$l" "$MG" $(( MLINE + 3 + (H - MG - MLINE - 3 - LOGOH) / 2 )); ml=$(( MG + LOGOW + 24 )); echo "$lg|$lg" > "$ICONS"; };;
+       [ -f "$l" ] && { img "$l" "$MG" $(( MLINE + 3 + (H - MG - MLINE - 3 - LOGOH) / 2 )); ml=$(( MG + LOGOW + 22 )); echo "$lg|$lg" > "$ICONS"; };;
   esac
   mr=$(( W - LW + MG )); mw=$(( W - ml - mr ))       # the matches are centred in what is left
   echo "$MSHOWN" | while IFS='|' read -r who day at sh sa ps l hi ai _; do
-    [ $mixed = 1 ] && [ -f "$LOGOS/$l-small.png" ] && img "$LOGOS/$l-small.png" $(( MG + (LOGOW - 110) / 2 )) $(( y + 9 ))
-    if has_crests; then            # crest, names, crest: centred together
-      n=$(plain "$who"); p=$(fitpx SEMI 66 $(( mw - 2 * CREST - 28 )) "$n"); w=$(textw SEMI "$p" "$n")
-      x=$(( ml + (mw - w - 2 * CREST - 28) / 2 )); cy=$(( y + 7 ))
-      img "$LOGOS/teams/$hi.png" "$x" "$cy"; img "$LOGOS/teams/$ai.png" $(( x + CREST + 28 + w )) "$cy"
-      txt "$SEMI" "$p" $(( y + (66 - p) / 2 )) $(( x + CREST + 14 )) 0 l "$who"
-    else txt "$SEMI" "$(fitpx MED 66 "$mw" "$(plain "$who")")" "$y" "$ml" "$mr" c "$who"; fi
+    [ $mixed = 1 ] && [ -f "$LOGOS/$l-small.png" ] && img "$LOGOS/$l-small.png" $(( MG + (LOGOW - 110) / 2 )) $(( y + 31 ))
+    n=$(plain "$who")
+    if has_crests 62; then         # crest, names, crest: centred together
+      p=$(fitpx SEMI 80 $(( mw - 2 * CREST - 40 )) "$n"); w=$(textw SEMI "$p" "$n")
+      x=$(( ml + (mw - w - 2 * CREST - 40) / 2 )); cy=$(( y + 21 ))
+      img "$LOGOS/teams/62/$hi.png" "$x" "$cy"; img "$LOGOS/teams/62/$ai.png" $(( x + CREST + 40 + w )) "$cy"
+      txt "$SEMI" "$p" $(( y + 74 - p * 794 / 1000 )) $(( x + CREST + 20 )) 0 l "$who"
+    else p=$(fitpx SEMI 80 "$mw" "$n"); txt "$SEMI" "$p" $(( y + 74 - p * 794 / 1000 )) "$ml" "$mr" c "$who"; fi
     if [ "$day" = Live ]; then draw_live
-    else txt "$REG" 50 $(( y + 72 )) "$ml" "$mr" c "$day  ·  $at"; fi
+    else txt "$REG" 62 $(( y + 93 )) "$ml" "$mr" c "$day  ·  $at"; fi
     y=$(( y + MRH ))
   done
 }
-has_crests() { [ -n "$hi" ] && [ -f "$LOGOS/teams/$hi.png" ] && [ -f "$LOGOS/teams/$ai.png" ]; }   # both or none
+has_crests() { [ -n "$hi" ] && [ -f "$LOGOS/teams/$1/$hi.png" ] && [ -f "$LOGOS/teams/$1/$ai.png" ]; }   # has_crests [FOLDER]: both or none
 redraw_matches() { # only that section, so a score doesn't redraw the whole screen
   box "$MLINE" 0 "$LW" $(( H - MLINE )) WHITE
   draw_matches; refresh "$MLINE" 0 "$LW" $(( H - MLINE ))
@@ -864,17 +871,17 @@ draw_news() {
   box "$NLINE" 0 "$LW" "$((nb - NLINE))" WHITE; box "$NLINE" "$MG" "$nw" 3 BLACK
   awk -v now="$(date +%s)" '{ l[NR] = $0 } END { if (NR) print l[int(now / 60) % NR + 1] }' "$NEWSFILE" 2>/dev/null > "$NEWSSHOWN"
   IFS='|' read -r e src t sum < "$NEWSSHOWN"
-  [ -n "$t" ] || { txt "$MED" 50 $(( NLINE + 3 + (nh - 50) / 2 )) "$MG" $(( W - LW + MG )) c "News needs Wi-Fi"; return; }
+  [ -n "$t" ] || { txt "$MED" 64 $(( NLINE + 3 + (nh - 64) / 2 )) "$MG" $(( W - LW + MG )) c "News needs Wi-Fi"; return; }
   by="$src  ·  $(ago "$e")"
   if [ "$MATCHES" = off ]; then                                # room for the summary too
-    para "$SEMI" SEMI 62 $(( NLINE + 22 )) "$MG" "$nw" 3 66 "$t"
-    [ -n "$sum" ] && para "$REG" REG 46 $(( PY1 + 14 )) "$MG" "$nw" $(( (946 - PY1) / 52 )) 52 "$sum"
-    txt "$REG" 40 972 "$MG" 0 l "$by"; return
+    para "$SEMI" SEMI 68 $(( NLINE + 16 )) "$MG" "$nw" 3 74 "$t"
+    [ -n "$sum" ] && para "$REG" REG 54 $(( PY1 + 12 )) "$MG" "$nw" $(( (980 - PY1) / 60 )) 60 "$sum"
+    txt "$REG" 48 1000 "$MG" 0 l "$by"; return
   fi
   # The source and time follow the headline, lighter, always on the same line as its last word.
   sp=$(printf '\001'); by=$(echo "  ·  $by" | tr ' ' "$sp"); t0w=$t
   while :; do
-    for x in "66 2 76" "58 3 60" "50 3 58" "44 4 45"; do       # px, lines, line height: the largest that fits
+    for x in "80 2 94" "68 3 74" "60 3 72" "52 4 57"; do       # px, lines, line height: the largest that fits
       set -- $x; l=$(wraps MED "$1" $(( nw - 12 )) 9 "$t$by"); n=$(echo "$l" | wc -l)
       [ "$n" -le "$2" ] && [ "$(textw MED "$1" "$(echo "$l" | tail -n 1 | tr "$sp" ' ')")" -le $(( nw - 12 )) ] && break 2
     done
@@ -884,7 +891,7 @@ draw_news() {
   for x in 50 58 66 74 82 90; do                                 # even lines: the narrowest that needs no more of them
     m=$(wraps MED "$1" $(( nw * x / 100 )) 9 "$t$by"); [ "$(echo "$m" | wc -l)" -le "$n" ] && { l=$m; break; }
   done
-  y=$(( NLINE + 3 + (nh - n * $3) / 2 ))
+  y=$(( NLINE + 3 + (nh - n * $3 + $3 - $1) / 2 ))
   echo "$l" | while IFS= read -r x; do
     case "$x" in
       *"·$sp"*) a=$(echo "${x%%"·$sp"*}" | tr "$sp" ' '); b=$(echo "·$sp${x#*"·$sp"}" | tr "$sp" ' '); aw=$(textw MED "$1" "$a")
@@ -900,13 +907,14 @@ refresh_news() { refresh 0 0 "$LW" "$nb"; }                     # with the time:
 # ---- Cards: weather (with today's range), air quality, next holiday ------
 card_lines() { # card_lines Y0 BIGFONT BIGPX BIGTEXT LINE1 LINE2: three left-aligned lines, centred in the card
   _p=$(fitpx MED "$3" "$KW" "$4")
-  _a=60; _b=50                                    # text px of the two small lines
-  _h=$(( _p * 61 / 100 + 24 + _a * 72 / 100 + 16 + _b * 55 / 100 ))   # glyph heights + gaps
-  _y=$(( $1 + (KH - _h) / 2 ))
-  txt "$2" "$_p" $(( _y - _p * 22 / 100 )) "$KX" 0 l "$4"
-  _y=$(( _y + _p * 61 / 100 + 24 ))
-  [ -n "$5" ] && txt "$MED" "$(fitpx MED $_a "$KW" "$5")" $(( _y - _a * 24 / 100 )) "$KX" 0 l "$5"
-  [ -n "$6" ] && txt "$REG" "$(fitpx REG $_b "$KW" "$6")" $(( _y + _a * 72 / 100 + 16 - _b * 25 / 100 )) "$KX" 0 l "$6"
+  _a=74; _b=64; _g=$(( _p * 20 / 100 + 12 ))       # text px of the two small lines; room below the big one for a "y"
+  _h=$(( _p * 556 / 1000 + _g + _a * 556 / 1000 + 24 + _b * 556 / 1000 ))   # glyph heights + gaps
+  _y=$(( $1 + (KH - _h) / 2 + _p * 556 / 1000 ))    # the baseline of each line in turn
+  txt "$2" "$_p" $(( _y - _p * 794 / 1000 )) "$KX" 0 l "$4"
+  _y=$(( _y + _g + _a * 556 / 1000 )); _q=$(fitpx MED $_a "$KW" "$5")
+  [ -n "$5" ] && txt "$MED" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" 0 l "$5"
+  _y=$(( _y + 24 + _b * 556 / 1000 )); _q=$(fitpx REG $_b "$KW" "$6")
+  [ -n "$6" ] && txt "$REG" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" 0 l "$6"
 }
 big_temp() { # big_temp PX TOP LEFT: "8.2°" with a small decimal under the degree sign, so it is no wider than "8°"; sets tw
   tt=${TD%.*}; tw=$(textw MED "$1" "${tt}°"); _d=$(( $1 * 2 / 5 ))
@@ -916,41 +924,41 @@ big_temp() { # big_temp PX TOP LEFT: "8.2°" with a small decimal under the degr
 draw_cards() {
   load_weather
   box "$MG" "$LW" 3 $(( H - 2 * MG )) BLACK                 # column divider
-  box $(( MG + KH )) "$KX" "$KW" 3 BLACK
-  [ -f "$HOLFILE" ] && box $(( MG + 2 * KH )) "$KX" "$KW" 3 BLACK
+  box $(( KY + KH )) "$KX" "$KW" 3 BLACK
+  [ -f "$HOLFILE" ] && box $(( KY + 2 * KH )) "$KX" "$KW" 3 BLACK
   # weather: temperature, condition and humidity, then a low-high bar with "now"
   if [ -n "$T" ]; then
-    big_temp 160 71 "$KX"
-    cx=$(( KX + tw + 30 )); cond=$(condition "$C")
-    txt "$MED" "$(fitpx MED 56 $(( KX + KW - cx )) "$cond")" 111 "$cx" 0 l "$cond"
-    hum="Humidity ${HU}%"; [ -n "$STALE" ] && hum="Updated $STALE"; txt "$REG" "$(fitpx REG 44 $(( KX + KW - cx )) "$hum")" 170 "$cx" 0 l "$hum"
-    ic=$(icon "$C"); [ -n "$ic" ] && img "$DIR/fonts/weather/$ic.png" $(( KX + KW - 72 )) 38   # top right corner
-    by=271; bx0=$(( KX + 70 )); bx1=$(( KX + KW - 70 ))
-    txt "$MED" 46 240 "$KX" 0 l "${LO}°"
-    txt "$MED" 46 240 $(( KX + KW - $(textw MED 46 "${HI}°") )) 0 l "${HI}°"
-    box $(( by - 6 )) "$bx0" $(( bx1 - bx0 )) 12 BLACK
+    big_temp 204 45 "$KX"
+    cx=$(( KX + tw + 26 )); cond=$(condition "$C"); p=$(fitpx MED 72 $(( KX + KW - cx )) "$cond")
+    txt "$MED" "$p" $(( 152 - p * 794 / 1000 )) "$cx" 0 l "$cond"
+    hum="Humidity ${HU}%"; [ -n "$STALE" ] && hum="Updated $STALE"; p=$(fitpx REG 56 $(( KX + KW - cx )) "$hum"); txt "$REG" "$p" $(( 207 - p * 794 / 1000 )) "$cx" 0 l "$hum"
+    ic=$(icon "$C"); [ -n "$ic" ] && img "$DIR/fonts/weather/$ic.png" $(( KX + KW - 88 )) 18   # top right corner
+    by=274; lw=$(textw MED 58 "${LO}°"); rw=$(textw MED 58 "${HI}°"); bx0=$(( KX + lw + 20 )); bx1=$(( KX + KW - rw - 20 ))
+    txt "$MED" 58 244 "$KX" 0 l "${LO}°"
+    txt "$MED" 58 244 $(( KX + KW - rw )) 0 l "${HI}°"
+    box $(( by - 8 )) "$bx0" $(( bx1 - bx0 )) 16 BLACK
     t=$T; [ "$t" -lt "$LO" ] && t=$LO; [ "$t" -gt "$HI" ] && t=$HI
-    r0=$(( bx0 + 22 )); r1=$(( bx1 - 22 ))           # keep the ring inside the bar, clear of the labels
+    r0=$(( bx0 + 28 )); r1=$(( bx1 - 28 ))           # keep the ring inside the bar, clear of the labels
     if [ "$HI" -gt "$LO" ]; then px=$(( r0 + (r1 - r0) * (t - LO) / (HI - LO) )); else px=$(( (r0 + r1) / 2 )); fi
-    img "$DIR/fonts/ring.png" $(( px - 22 )) $(( by - 22 ))
-    txt "$REG" 36 300 $(( px - 60 )) $(( W - px - 60 )) c "now"
+    img "$DIR/fonts/ring.png" $(( px - 28 )) $(( by - 28 ))
+    txt "$REG" 46 302 $(( px - 70 )) $(( W - px - 70 )) c "now"
   else
-    card_lines "$MG" "$MED" 140 "--°" "Weather needs Wi-Fi" ""
+    card_lines "$KY" "$MED" 180 "--°" "Weather needs Wi-Fi" ""
   fi
   # air quality, or a countdown to a chosen day
   if [ "$MIDDLE_CARD" = countdown ]; then
     draw_countdown
   elif [ -n "$AQI" ]; then
-    card_lines $(( MG + KH )) "$MED" 140 "AQI $AQI" "$AQICAT" "${PM25:+PM2.5 $PM25}"
+    card_lines $(( KY + KH )) "$MED" 180 "AQI $AQI" "$AQICAT" "${PM25:+PM2.5 $PM25}"
   fi
   # next holiday
   if [ -f "$HOLFILE" ]; then
     Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
     if next_holiday; then
       case $HIN in 0) w="Today";; 1) w="Tomorrow";; *) w="in $HIN days";; esac
-      card_lines $(( MG + 2 * KH )) "$MED" 104 "$HNAME" "$HDAY" "$w"
+      card_lines $(( KY + 2 * KH )) "$MED" 140 "$HNAME" "$HDAY" "$w"
     else
-      card_lines $(( MG + 2 * KH )) "$MED" 104 "Holidays" "List needs updating" ""
+      card_lines $(( KY + 2 * KH )) "$MED" 140 "Holidays" "List needs updating" ""
     fi
   fi
 }
@@ -966,8 +974,8 @@ countdown() { # sets CY CM CD (the day) and CIN (days away); fails if none is se
   [ "$CIN" -ge 0 ]
 }
 draw_countdown() {
-  y0=$(( MG + KH ))
-  if ! countdown; then card_lines "$y0" "$MED" 140 "Countdown" "Tap to pick a day" ""; return; fi
+  y0=$(( KY + KH ))
+  if ! countdown; then card_lines "$y0" "$MED" 180 "Countdown" "Tap to pick a day" ""; return; fi
   cday="$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$CY" "$CM" "$CD") + 1 ))) $CD $(echo "$MONS" | cut -d' ' -f"$CM") $CY"
   hn=""; [ -f "$HOLFILE" ] && hn=$(grep "^$(printf '%04d-%02d-%02d' "$CY" "$CM" "$CD") " "$HOLFILE" | head -1 | cut -d' ' -f2-)
   case $CIN in
@@ -979,7 +987,7 @@ draw_countdown() {
     sub="$wk week"; [ $wk -gt 1 ] && sub="${sub}s"
     [ $dd -gt 0 ] && { sub="$sub, $dd day"; [ $dd -gt 1 ] && sub="${sub}s"; }
   fi
-  card_lines "$y0" "$MED" 140 "$big" "$cday" "$sub"
+  card_lines "$y0" "$MED" 180 "$big" "$cday" "$sub"
 }
 
 # ---- Full-screen views: tap a section of the screen to see more ----------
@@ -1221,7 +1229,7 @@ view_matches() { # the next 8 matches: day, time, teams
     txt "$REG" "$(fitpx REG 58 260 "$at")" "$y" 340 0 l "$at"
     n=$(plain "$who"); x=620; w=$(( W - VW_M - 620 - 90 ))
     if has_crests; then
-      x=$(( 620 + CREST + 14 )); p=$(fitpx MED 62 $(( w - 2 * CREST - 28 )) "$n")
+      x=$(( 620 + 52 + 14 )); p=$(fitpx MED 62 $(( w - 2 * 52 - 28 )) "$n")
       img "$LOGOS/teams/$hi.png" 620 $(( y + 3 )); img "$LOGOS/teams/$ai.png" $(( x + $(textw MED "$p" "$n") + 14 )) $(( y + 3 ))
     else p=$(fitpx MED 62 "$w" "$n"); fi
     txt "$MED" "$p" $(( y - 2 + (62 - p) / 2 )) "$x" 0 l "$who"
@@ -1250,7 +1258,7 @@ view_league() { # view_league LEAGUE
     draw_table "$t" 36 3 "$VW_M" 408 56 392 53 40 40
   else
     league_list; box 160 676 3 $(( H - 160 - VW_M )) BLACK
-    if [ -s "$t" ]; then draw_table "$t" 10 1 716 676 0 214 83 52 "$CREST"
+    if [ -s "$t" ]; then draw_table "$t" 10 1 716 676 0 214 83 52 52
     else txt "$MED" 56 540 676 0 c "The table needs Wi-Fi"; fi
   fi
   rm -f /tmp/tableclock.next
@@ -1260,7 +1268,7 @@ league_list() { # the matches one below the other, left
   while IFS='|' read -r who day at _ _ _ l hi ai _; do
     [ $y -gt 214 ] && box "$y" "$VW_M" 580 1 BLACK
     w=580
-    if has_crests; then w=444; img "$LOGOS/teams/$hi.png" "$VW_M" $(( y + 22 )); img "$LOGOS/teams/$ai.png" $(( VW_M + 580 - CREST )) $(( y + 22 )); fi
+    if has_crests; then w=444; img "$LOGOS/teams/$hi.png" "$VW_M" $(( y + 22 )); img "$LOGOS/teams/$ai.png" $(( VW_M + 580 - 52 )) $(( y + 22 )); fi
     p=$(fitpx MED 54 $w "$(plain "$who")"); txt "$MED" "$p" $(( y + 20 + (54 - p) / 2 )) "$VW_M" "$r" c "$who"
     txt "$REG" 44 $(( y + 80 )) "$VW_M" "$r" c "$day  ·  $at"
     y=$(( y + 166 ))
@@ -1286,7 +1294,7 @@ league_strip() { # the matches side by side, as crests
 # draw_table FILE TEAMS COLUMNS LEFT WIDTH GAP TOP ROW-HEIGHT PX CREST: one awk works out all
 # the positions, because starting a program for each text would take seconds on the Kindle.
 draw_table() {
-  cr=$LOGOS/teams; [ "${10}" = "$CREST" ] || cr=$cr/${10}
+  cr=$LOGOS/teams; [ "${10}" = 52 ] || cr=$cr/${10}
   { plain "$(cut -d'|' -f3 "$1")"; echo "=="; head -n "$2" "$1"; } |
   awk -F'|' -v teams="$2" -v cols="$3" -v left="$4" -v w="$5" -v gap="$6" -v top="$7" -v rh="$8" -v px="$9" -v cz="${10}" \
     -v mw="$MED_W" -v rw="$REG_W" -v sw="$SEMI_W" '
@@ -1518,13 +1526,13 @@ $(cat "$NEWSSHOWN" 2>/dev/null)
 EOT
   box "$NLINE" "$MG" $(( W - 2 * MG )) 3 BLACK
   [ -n "$t" ] || { txt "$MED" 72 700 0 0 c "News needs Wi-Fi"; return; }
-  box "$MG" "$LW" 3 $(( NLINE - MG - 28 )) BLACK
-  for p in 60 54 48 42; do [ "$(wraps SEMI $p "$KW" 99 "$t" | wc -l)" -le $(( 370 / (p + 4) )) ] && break; done
-  para "$SEMI" SEMI "$p" 50 "$KX" "$KW" $(( 370 / (p + 4) )) $(( p + 4 )) "$t"
-  x="$src  ·  $(ago "$e")"; txt "$REG" "$(fitpx REG 40 "$KW" "$x")" 434 "$KX" 0 l "$x"
+  box "$MG" "$LW" 3 $(( NLINE - MG - 14 )) BLACK
+  for p in 68 60 54 48 42; do [ "$(wraps SEMI $p "$KW" 99 "$t" | wc -l)" -le $(( 370 / (p + 4) )) ] && break; done
+  para "$SEMI" SEMI "$p" 12 "$KX" "$KW" $(( 370 / (p + 4) )) $(( p + 4 )) "$t"
+  x="$src  ·  $(ago "$e")"; txt "$REG" "$(fitpx REG 48 "$KW" "$x")" 406 "$KX" 0 l "$x"
   [ -n "$sum" ] || sum="$src gives no summary for this story."
-  for p in 60 54 48 42; do [ "$(wraps REG $p $(( W - 2 * MG )) 99 "$sum" | wc -l)" -le $(( 480 / (p + 8) )) ] && break; done
-  para "$REG" REG "$p" $(( NLINE + 28 )) "$MG" $(( W - 2 * MG )) $(( 480 / (p + 8) )) $(( p + 8 )) "$sum"
+  for p in 72 64 56 50 44; do [ "$(wraps REG $p $(( W - 2 * MG )) 99 "$sum" | wc -l)" -le $(( 556 / (p + 8) )) ] && break; done
+  para "$REG" REG "$p" $(( NLINE + 18 )) "$MG" $(( W - 2 * MG )) $(( 556 / (p + 8) )) $(( p + 8 )) "$sum"
 }
 
 draw_view() { # draw_view NAME: one of the full-screen views
@@ -1545,12 +1553,12 @@ section_at() { # section_at X Y -> which part of the screen is there
     elif [ "$NEWS" != off ] && { [ "$MATCHES" = off ] || [ "$2" -lt "$MLINE" ]; }; then echo story
     elif [ "$MATCHES" != off ] && [ "$2" -ge "$MLINE" ]; then
       # a league's logo opens its table, a match its own page
-      row=$(( $2 < MLINE + 11 + MRH ? 1 : 2 )); l=""; m=$(cut -d'|' -f$row "$SHOWN" 2>/dev/null)
+      row=$(( $2 < MLINE + 3 + MRH ? 1 : 2 )); l=""; m=$(cut -d'|' -f$row "$SHOWN" 2>/dev/null)
       [ "$1" -lt $(( MG + LOGOW + 12 )) ] && l=$(cut -d'|' -f$row "$ICONS" 2>/dev/null)
       if [ -n "$l" ]; then echo "league:$l"; elif [ -n "$m" ]; then echo "match:$m"; else echo matches; fi
     else echo calendar; fi
-  elif [ "$2" -lt $(( MG + KH )) ]; then echo weather
-  elif [ "$2" -lt $(( MG + 2 * KH )) ]; then
+  elif [ "$2" -lt $(( KY + KH )) ]; then echo weather
+  elif [ "$2" -lt $(( KY + 2 * KH )) ]; then
     if [ "$MIDDLE_CARD" = countdown ]; then echo countdown; else echo aqi; fi
   elif [ -f "$HOLFILE" ]; then echo holidays
   fi

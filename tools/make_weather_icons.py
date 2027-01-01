@@ -7,7 +7,7 @@ Usage: tools/make_weather_icons.py [output folder]
 import math, os, sys
 from PIL import Image, ImageDraw
 
-SIZE, S, ST = 76, 8, 8          # final px, supersampling, stroke width
+SIZE, S, ST = 88, 8, 8          # final px, supersampling, stroke width
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "clock", "fonts", "weather")
 

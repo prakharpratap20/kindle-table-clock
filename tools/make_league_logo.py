@@ -10,7 +10,7 @@ With several leagues, small versions mark each match: only the symbol, without a
 import os, sys
 from PIL import Image
 
-W, H = 150, 240                 # LOGOW and LOGOH in clock.sh
+W, H = 175, 280                 # LOGOW and LOGOH in clock.sh
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 if len(sys.argv) != 3:

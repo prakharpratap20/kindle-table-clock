@@ -3,7 +3,7 @@
 import os
 from PIL import Image, ImageDraw
 
-SIZE, S = 42, 16                # final px (DIC in clock.sh), supersampling
+SIZE, OUTPX, S = 42, 49, 16     # drawn in 42 units, final px (DIC in clock.sh), supersampling
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "clock", "fonts", "calendar.png")
 im = Image.new("L", (SIZE * S, SIZE * S), 255)
 d = ImageDraw.Draw(im)
@@ -16,4 +16,4 @@ for x in (12, 26):              # rings, with a white gap around them
 for y in (21, 29):              # days
     for x in (10, 19, 28):
         r(x, y, x + 4, y + 4, 1)
-im.resize((SIZE, SIZE), Image.LANCZOS).save(OUT)
+im.resize((OUTPX, OUTPX), Image.LANCZOS).save(OUT)

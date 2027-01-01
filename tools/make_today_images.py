@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 FONTS = Path(__file__).resolve().parent.parent / "clock" / "fonts"
 FONT = FONTS / "Outfit-SemiBold.ttf"
-SIZES = {"landscape4": (90, 74), "landscape5": (74, 60), "landscape6": (62, 50)}
+SIZES = {"landscape4": (104, 84), "landscape5": (86, 70), "landscape6": (72, 58)}
 # square size, text px (FBInk px); sets by how many rows the month needs
 
 def em_for_px(px):
@@ -28,8 +28,8 @@ for name, (size, px) in SIZES.items():
         d.text((size * S / 2, size * S / 2), str(n), font=font, fill=255, anchor="mm")
         im.resize((size, size), Image.LANCZOS).save(FONTS / "today" / f"{name}-{n}.png")
 # the "now" marker on the weather card's temperature bar: a ring, white inside
-S = 4; R = 44
+S = 4; R = 56
 im = Image.new("L", (R * S, R * S), 255); d = ImageDraw.Draw(im)
-d.ellipse((0, 0, R * S - 1, R * S - 1), fill=0); d.ellipse((8 * S, 8 * S, (R - 8) * S - 1, (R - 8) * S - 1), fill=255)
+d.ellipse((0, 0, R * S - 1, R * S - 1), fill=0); d.ellipse((10 * S, 10 * S, (R - 10) * S - 1, (R - 10) * S - 1), fill=255)
 im.resize((R, R), Image.LANCZOS).save(FONTS / "ring.png")
 print("done")
