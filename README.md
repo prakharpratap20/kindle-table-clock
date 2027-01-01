@@ -30,8 +30,10 @@ Kindle boots, sits on its long side (landscape), and needs no app or account.
   themselves after 45 seconds, while the big clock stays until you tap.
 - Press the **power button** to exit back to the normal Kindle (three quick taps on Kindles where the
   clock can't find the power button).
-- **Watchdog**: if the clock crashes or freezes it is restarted within about a minute;
-  after repeated failures the normal Kindle screen comes back instead of a stuck one.
+- **Watchdogs**: a crashed or frozen clock is restarted within minutes, and an update that keeps
+  failing is replaced by the last version that worked. The clock also repairs smaller things by itself
+  (a stuck background job, a wrong time, a turned screen), and says so in the news section when it
+  needs you: the battery is low, or there has been no internet for an hour.
 - Starts automatically at boot. The screen only redraws what changed: the time once a
   minute, the weather only when a value changes, with a full refresh every 30 minutes to
   clear e-ink ghosting.
@@ -167,11 +169,17 @@ KUAL → Table Clock → **Start clock automatically at boot: OFF**, then delete
 - Weather and air quality come from Open-Meteo over plain HTTP, which avoids TLS
   problems with the Kindle's old certificates. The Indian AQI is computed on the
   Kindle from 24-hour PM2.5 and PM10 averages using the CPCB breakpoints.
-- `clock/bin/watchdog.sh` (started by `start.sh`) checks once a minute that the clock
-  is running and has written its heartbeat (`/tmp/tableclock.alive`) recently, and
-  restarts it if not; more than 5 restarts in 30 minutes and it starts the Kindle UI
-  and stops. The clock also exits for a restart if one of its helper processes dies.
-  The watchdog's log is `extensions/clock/watchdog.log`.
+- `clock/bin/watchdog.sh` (started by `start.sh`) checks twice a minute that the clock
+  is running and has written its heartbeat (`/tmp/tableclock.alive`) in the last 3 minutes,
+  and restarts it if not. A version that ran well for 10 minutes is copied to
+  `extensions/clock/good`; after 3 failures in 30 minutes of another version, that copy comes
+  back. After more than 5 restarts in 30 minutes it starts the Kindle UI and stops. Its log,
+  with the last lines of the clock before each restart, is `extensions/clock/watchdog.log`.
+- Once a minute the clock looks after the rest (`watch_over` in `clock.sh`): it starts
+  background loops again that died or hang, and the watchdog itself; stops the Kindle UI if it
+  came back; turns the screen back; and restarts if drawing fails. Once an hour it compares its
+  time with two web servers, corrects it if both say it is 3 seconds off or more, and logs a line
+  about its health (battery, memory, internet, storage).
 - Autostart is an Upstart job (`clock/bin/tableclock.conf`) that the KUAL menu copies
   into `/etc/upstart`.
 

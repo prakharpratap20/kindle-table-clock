@@ -85,6 +85,13 @@ class Sync(ClockTest):
         self.put("repo/clock/bin/clock.sh", "if then (\n"); self.srv.publish()
         self.assertIn("has errors, not applied", self.sync()); self.assertIsNone(self.get("mnt/us/extensions/clock/bin/clock.sh"))
 
+    def test_no_script_or_setting_may_be_broken(self):
+        for f in ("repo/clock/bin/start.sh", "repo/clock/bin/watchdog.sh", "repo/device/config.sh"):
+            old = self.get(f); self.put(f, (old or "") + "if then (\n"); self.srv.publish(); self.assertIn("has errors, not applied", self.sync(), f)
+            if old is None: os.remove(self.p(f))
+            else: self.put(f, old)
+        self.srv.publish(); self.assertIn("sync: applied", self.sync())
+
     def test_server_off(self):
         self.http.shutdown(); self.http.server_close(); self.assertEqual(self.sync(), "")
 
@@ -138,6 +145,60 @@ class Sync(ClockTest):
         a = self.srv.agent(8765); self.assertIn("--serve", a["ProgramArguments"]); self.assertTrue(a["RunAtLoad"] and a["KeepAlive"])
 
 
+class WatchOver(ClockTest):
+    """What the clock notices and repairs by itself."""
+    LOOPS = 'weather_loop() { echo run >> "$BOX/runs"; exec /bin/sleep 20 > /dev/null 2>&1; }; news_loop() { exec /bin/sleep 20 > /dev/null 2>&1; }; MINS=1\n'
+    END = '\nfor p in $PIDS; do kill $p; done 2>/dev/null'
+
+    def test_a_dead_loop_is_started_again(self):
+        out = self.sh(self.LOOPS + 'start_helper weather; start_helper news; a=$P_weather; n=$P_news; kill -9 $a; wait $a 2>/dev/null; watch_over && echo fine\n'
+                      '[ $a != $P_weather ] && [ $n = $P_news ] && kill -0 $P_weather && echo new; [ "$(cat "$BOX/tmp/tableclock.pids")" = "$P_weather $P_news" ] && echo noted; /bin/sleep 0.2' + self.END)
+        self.assertIn("weather has died; starting it again", out); self.assertEqual(out.splitlines()[-3:], ["fine", "new", "noted"]); self.assertEqual(self.get("runs"), "run\nrun\n")
+
+    def test_a_loop_that_hangs_is_started_again(self):
+        for age, want in ((1700, False), (1900, True)):
+            out = self.sh(self.LOOPS + f'start_helper weather; a=$P_weather; echo $(($(date +%s) - {age})) > "$BEAT-weather"; watch_over; kill -0 $a 2>/dev/null && echo old' + self.END)
+            self.assertEqual("weather hangs; starting it again" in out, want); self.assertEqual("old" in out, not want)
+
+    def test_too_many_failures_restart_the_clock(self):
+        out = self.sh(self.LOOPS + 'start_helper news; for i in 1 2 3 4 5 6; do kill -9 $P_news; wait $P_news 2>/dev/null; watch_over || echo restart $i; done' + self.END)
+        self.assertEqual(out.count("starting it again"), 5); self.assertIn("restart 6", out); self.assertNotIn("restart 5", out)
+        self.assertIn("drawing fails", self.sh('MINS=1; FBINK=false; refresh; refresh; watch_over && echo fine; refresh; watch_over || echo restart'))
+        self.assertEqual(self.sh('MINS=1; FBINK=false; refresh; refresh; FBINK=true; refresh; FBINK=false; refresh; watch_over && echo fine'), "fine")
+
+    def test_every_loop_shows_it_is_alive(self):
+        stop = 'update_weather() { touch "$STOP"; }; update_matches() { touch "$STOP"; }; update_tables() { :; }; update_news() { touch "$STOP"; }; sync_once() { touch "$STOP"; }; check_time() { :; }\n'
+        for x in ("weather", "matches", "news", "sync"):
+            self.sh(NOSLEEP + stop + f'rm -f "$STOP"; {x}_loop'); self.assertEqual(self.get(f"tmp/tableclock.beat-{x}"), self.env()["FAKE_NOW"] + "\n", x)
+
+    def test_the_kindle_screen_and_rotation(self):
+        self.put("sys/class/graphics/fb0/rotate", "3\n"); self.stub("status", 'cat "$BOX/gui"'); self.stub("stop", 'echo "$1" >> "$BOX/stopped"; echo "lab126_gui stop/waiting" > "$BOX/gui"')
+        self.put("gui", "lab126_gui start/running\n"); run = NOSLEEP + 'MINS=1; ROT=2; FBROT=2; watch_over; echo "redraw $REDRAW"; REDRAW=; watch_over; echo "then $REDRAW"'
+        out = self.sh(run); self.assertEqual(self.get("stopped"), "lab126_gui\n"); self.assertEqual(self.get("sys/class/graphics/fb0/rotate"), "2\n")
+        self.assertIn("the Kindle UI is running", out); self.assertIn("the screen was turned", out); self.assertIn("redraw 1", out); self.assertEqual(out.splitlines()[-1], "then")
+
+    def test_the_watchdog_is_watched(self):
+        self.put("tmp/tableclock-watchdog.sh", 'touch "$BOX/wd"\n'); self.stub("setsid", 'exec "$@"'); self.put("tmp/tableclock-watchdog.pid", str(os.getpid()))
+        self.assertEqual(self.sh("MINS=1; watch_over"), ""); self.assertIsNone(self.get("wd"))
+        self.put("tmp/tableclock-watchdog.pid", "999999"); self.assertIn("the watchdog has died", self.sh("MINS=1; watch_over; /bin/sleep 0.5")); self.assertIsNotNone(self.get("wd"))
+
+    def time(self, a, b, now="2026-12-31 06:30"):      # two servers, so many seconds ahead
+        for n, s in (("a", a), ("b", b)): self.put(n, "" if s is None else time.strftime("HTTP/1.1 404 Not Found\r\nDate: %a, %d %b %Y %H:%M:%S GMT\r\n\r\n", time.gmtime(int(self.env(now)["FAKE_NOW"]) + s)))
+        self.stub("curl", 'case "$*" in *open-meteo*) cat "$BOX/a";; *) cat "$BOX/b";; esac')
+        return self.sh('date() { if [ "$1" = -s ]; then echo "$2" > "$BOX/set"; else command date "$@"; fi; }; check_time; check_time', now)
+
+    def test_wrong_time_is_corrected(self):
+        for a, b, want in ((8, 8, 8), (9, 8, 9), (-3700, -3699, -3700), (2, 2, None), (0, 0, None), (8, 90, None), (8, 1, None), (None, 8, None), (8, None, None)):
+            for now in ("2026-12-31 06:30", "2028-02-29 23:59"):
+                if os.path.exists(self.p("set")): os.remove(self.p("set"))
+                out = self.time(a, b, now); self.assertEqual(self.get("set"), None if want is None else f"@{int(self.env(now)['FAKE_NOW']) + want}\n", (a, b))
+                self.assertEqual(out.count("corrected"), want is not None)
+        self.assertEqual(self.sh('date() { echo 1000; }; TIMEAT=900; curl() { echo asked; }; check_time'), "")       # once an hour
+
+    def test_health_line(self):
+        self.assertRegex(self.sh("MINS=60; watch_over"), r"health: battery")
+
+
 class StartAndWatchdog(ClockTest):
     def script(self, name, body=None):
         dst = "mnt/us/extensions/clock/bin/" + name
@@ -161,7 +222,7 @@ class StartAndWatchdog(ClockTest):
 
     def watchdog(self, until, start='echo x >> "$BOX/restarts"\n'):
         self.script("start.sh", start); self.stub("start", 'echo "$1" >> "$BOX/ui"')
-        p = subprocess.Popen([SHELL, self.script("watchdog.sh")], env=dict(self.env(), WD_EVERY="0.1", SRC=self.src), stdout=subprocess.PIPE)
+        p = subprocess.Popen([SHELL, self.script("watchdog.sh")], env=dict(self.env(), WD_EVERY="0.1", WD_WELL="3", SRC=self.src), stdout=subprocess.PIPE)
         try: self.assertTrue(self.wait(lambda: until(p)))
         finally: p.kill(); self.out = p.communicate()[0].decode()
 
@@ -187,6 +248,31 @@ class StartAndWatchdog(ClockTest):
     def test_leaves_a_healthy_clock_alone(self):
         s = self.sleeper(); self.put("tmp/tableclock.alive", self.env()["FAKE_NOW"])
         self.watchdog(lambda p, end=time.time() + 1: time.time() > end); self.assertIsNone(self.get("restarts")); self.assertIsNone(s.poll())
+
+    def version(self, where, v, body):
+        os.makedirs(self.p(where + "/bin"), exist_ok=True); self.put(where + "/version", v); self.put(where + "/bin/start.sh", body)
+
+    def test_keeps_a_copy_of_a_version_that_works(self):
+        self.sleeper(); self.put("tmp/tableclock.alive", self.env()["FAKE_NOW"]); good = "mnt/us/extensions/clock/good"
+        self.version("tmp/tableclock", "111\n", "x\n"); self.put("tmp/tableclock/config.sh", "A=1\n")
+        self.watchdog(lambda p: self.get(good + "/version") and not time.sleep(0.3)); self.assertIn("version 111 works", self.out)
+        self.assertEqual((self.get(good + "/bin/start.sh"), self.get(good + "/config.sh")), ("x\n", "A=1\n"))
+
+    def test_goes_back_to_the_last_version_that_worked(self):
+        good = "mnt/us/extensions/clock/good"; fixed = f'echo ok >> "$BOX/good-runs"; cp "{self.src}/good/version" "{self.dir}/version"\n'
+        self.version("tmp/tableclock", "222\n", ""); self.version(good, "111\n", fixed); self.put(good + "/config.sh", "GOOD=1\n")
+        self.put("mnt/us/extensions/clock/clock.log", "syntax error near line 7\n")
+        self.watchdog(lambda p: p.poll() == 0)                                    # which fails too: then the Kindle UI
+        self.assertEqual((self.get("restarts").count("x"), self.get("good-runs").count("ok"), self.get("ui")), (2, 3, "lab126_gui\n"))
+        self.assertEqual(self.out.count("version 222 keeps failing; going back to 111"), 1); self.assertEqual(self.get("mnt/us/extensions/clock/config.sh"), "GOOD=1\n")
+        self.assertIn("    | syntax error near line 7", self.out)                  # why it crashed
+
+    def test_version_is_that_of_the_scripts(self):
+        self.script("clock.sh", "exit\n"); self.script("watchdog.sh", "exit\n"); start = self.script("start.sh"); seen = []
+        for d in ("fonts", "holidays"): os.makedirs(os.path.join(self.src, d), exist_ok=True)
+        for cfg in ("A=1\n", "A=1\n", "A=2\n"):
+            self.put("mnt/us/extensions/clock/config.sh", cfg); subprocess.run([SHELL, start], env=self.env(), check=True, timeout=10); seen.append(self.get("tmp/tableclock/version"))
+        self.assertTrue(seen[0].strip().isdigit()); self.assertEqual(seen[0], seen[1]); self.assertNotEqual(seen[1], seen[2])
 
     def test_autostart_switch(self):
         self.script("tableclock.conf", "job\n"); job = "etc/upstart/tableclock.conf"

@@ -699,6 +699,19 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
 
     def news(self): return [l.split("|") for l in (self.get("tmp/tableclock/news") or "").splitlines()]
 
+    def test_messages_for_the_owner(self):
+        self.put("tmp/tableclock/news", f"{epoch('2026-12-31 06:00')}|BBC|A story|More.\n"); self.weather(); d = "sys/class/power_supply/x-battery"; os.makedirs(self.p(d))
+        def show(cap, state, now="2026-12-31 06:30"):
+            self.put(d + "/capacity", f"{cap}\n"); self.put(d + "/status", state + "\n"); return self.texts(self.draw("draw_news", now, 'NEWS="bbc"'))
+        for cap, state, want in ((15, "Discharging", True), (30, "Not charging", True), (31, "Discharging", False), (15, "Charging", False), (99, "Full", False)):
+            self.assertEqual(f"Battery at {cap}%: plug in the Kindle" in show(cap, state), want, (cap, state))
+        show(15, "Discharging"); t = " ".join(self.texts(self.draw("draw_view story", config='NEWS="bbc"'))); self.assertIn("Check the cable and the charger.", t)     # tapped
+        self.assertNotIn("No internet", " ".join(show(99, "Full", "2026-12-31 07:28")))
+        for now, want in (("2026-12-31 07:30", True), ("2026-12-31 07:31", False), ("2026-12-31 07:32", True)):       # an hour later, every other minute
+            t = " ".join(show(99, "Full", now)); self.assertEqual("No internet since 6:30 AM" in t, want, now); self.assertEqual("A story" in t, not want)
+        self.assertIn("No internet since 31 Dec, 6:30 AM", " ".join(show(99, "Full", "2027-01-02 06:30")))
+        self.put("tmp/tableclock/news_ok", str(epoch("2026-12-31 07:25"))); self.assertNotIn("No internet", " ".join(show(99, "Full", "2026-12-31 07:30")))       # something still works
+
     def test_sources_take_turns_and_the_top_story_has_a_summary(self):
         self.feeds(); self.assertEqual(self.sh("update_news && echo ok"), "ok")
         self.assertEqual([x[2] for x in self.news()], ["B one", "T one", "T two", "B two", "T three"])      # "B old" is over 2 days old

@@ -7,6 +7,7 @@ rm -rf "$RUN"; mkdir -p "$RUN"
 cp -r "$SRC/bin" "$SRC/fonts" "$RUN/"
 [ -d "$SRC/holidays" ] && cp -r "$SRC/holidays" "$RUN/"
 [ -f "$SRC/config.sh" ] && cp "$SRC/config.sh" "$RUN/"
+cat "$RUN/bin/"*.sh "$RUN/config.sh" 2>/dev/null | cksum | cut -d" " -f1 > "$RUN/version"      # which version this is, for the watchdog
 rm -f /tmp/tableclock.exited
 date +%s > /tmp/tableclock.alive.$$ && mv /tmp/tableclock.alive.$$ /tmp/tableclock.alive
 detach() { # detach CMD... : run in the background, out of KUAL's or the caller's session

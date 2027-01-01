@@ -55,6 +55,8 @@ MPAGE=$DIR/match                           # + -ID: what the page of a match sho
 NEWSFILE=$DIR/news                         # the stories, best first: "epoch|source|headline|summary"; + -SOURCE: those of one source
 NEWSSHOWN=/tmp/tableclock.news             # the story on the screen, the same way
 WEATHER_OK=$DIR/weather_ok               # time (epoch) of the last weather fetch that worked
+NEWS_OK=$DIR/news_ok                       # when a news source last answered
+BEAT=/tmp/tableclock.beat                # + -NAME: when a background loop last went round (see watch_over)
 HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
 WIFIOFF=$SRC/wifi_off                    # exists while wifi_reconnect has Wi-Fi turned off
 PIDS=""
@@ -79,6 +81,7 @@ refresh() { # refresh [flash] [top left width height]
   _f=""; [ "$1" = flash ] && { _f=-f; shift; }
   if [ $# -eq 4 ]; then "$FBINK" -q $_f -s top=$1,left=$2,width=$3,height=$4
   else "$FBINK" -q $_f -s; fi
+  if [ $? = 0 ]; then DRAWBAD=0; else DRAWBAD=$(( ${DRAWBAD:-0} + 1 )); fi      # see watch_over
 }
 
 num() { _n=$1; while [ "${_n#0}" != "$_n" ] && [ ${#_n} -gt 1 ]; do _n=${_n#0}; done; echo "$_n"; }
@@ -418,7 +421,7 @@ update_tables() { # the standings of each league in MATCHES
 matches_loop() {
   due=0; bad=0; tdue=0; live=0
   while [ ! -f "$STOP" ]; do
-    now=$(date +%s)
+    beat matches; now=$(date +%s)
     if [ "$now" -ge "$due" ]; then
       if update_matches; then due=$((now + MATCHES_EVERY)); else due=$((now + 600)); fi
       update_tables; tdue=$((now + 600))
@@ -544,13 +547,14 @@ update_news() { # fails if a source did not answer; its last stories stay
   for n in $NEWS; do
     u=$(news_source "$n"); [ -n "$u" ] || { log "news: unknown source $n"; continue; }
     fetch "${u%% *}" 2>/dev/null | parse_news "${u#* }" > "$NEWSFILE.part"
-    if [ -s "$NEWSFILE.part" ]; then mv "$NEWSFILE.part" "$NEWSFILE-$n"; else miss=1; log "news: fetch failed ($n)"; fi
+    if [ -s "$NEWSFILE.part" ]; then mv "$NEWSFILE.part" "$NEWSFILE-$n"; date +%s > "$NEWS_OK"; else miss=1; log "news: fetch failed ($n)"; fi
   done
   rm -f "$NEWSFILE.part"
   merge_news; [ $miss = 0 ]
 }
 news_loop() {
   while [ ! -f "$STOP" ]; do
+    beat news
     if update_news; then sleep "$NEWS_EVERY"; else sleep 300; fi
   done
 }
@@ -565,7 +569,7 @@ news_loop() {
 keyed() { { cat "$1"; printf '%s' "$SYNC_KEY"; } | sha256sum | cut -c1-64; }
 post_log() {
   f=/tmp/tableclock.logpost
-  { tail -n 260 "$SRC/clock.log"; echo "== watchdog.log"; tail -n 40 "$SRC/watchdog.log"; } > "$f" 2>/dev/null
+  { tail -n 260 "$SRC/clock.log"; echo "== watchdog.log"; tail -n 80 "$SRC/watchdog.log"; } > "$f" 2>/dev/null
   sz=$(wc -c < "$f")
   h=$(sha256sum "$f" | cut -c1-64); [ "$h" = "$lastpost" ] && return; lastpost=$h
   u="/log?k=$(keyed "$f")"
@@ -607,7 +611,7 @@ sync_once() {
   fetch "http://$SYNC_HOST/bundle.tar.gz" 60 > "$t/b.tgz" 2>/dev/null
   if [ "$(keyed "$t/b.tgz")" != "$v" ]; then log "sync: bundle failed its check, ignored"
   elif ! gzip -dc "$t/b.tgz" | (cd "$t/x" && tar -xf -); then log "sync: could not unpack"
-  elif ! sh -n "$t/x/bin/clock.sh"; then log "sync: new clock.sh has errors, not applied"
+  elif ! (for f in "$t/x/bin/"*.sh "$t/x/config.sh"; do sh -n "$f" || exit 1; done); then log "sync: the new version has errors, not applied"
   else
     cp -r "$t/x/." "$SRC/" && echo "$v" > "$SRC/sync_version" && log "sync: applied" && touch "$RESTART"
   fi
@@ -624,6 +628,7 @@ sync_loop() {
   log "sync: checking $SYNC_HOST every ${SYNC_EVERY}s"
   lastpost=""; miss=0
   while [ ! -f "$STOP" ]; do
+    beat sync
     if sync_once; then miss=0
     else   # look for the computer after 3 missed checks, then every 10 (it may just be off)
       miss=$((miss + 1))
@@ -652,8 +657,9 @@ wifi_reconnect() {
 weather_loop() { # after a failed fetch retry sooner; reconnect Wi-Fi on the 3rd failure, then about hourly
   fails=0
   while [ ! -f "$STOP" ]; do
+    beat weather
     [ -f "$WIFIOFF" ] && { log "wifi: finishing an interrupted reconnect"; wifi_on; }
-    if update_weather; then fails=0; sleep "$WEATHER_EVERY"; continue; fi
+    if update_weather; then fails=0; check_time; sleep "$WEATHER_EVERY"; continue; fi
     fails=$((fails + 1))
     if [ $((fails % 12)) -eq 3 ]; then wifi_reconnect; sleep 10
     elif [ $fails -lt 3 ]; then sleep 60
@@ -885,8 +891,10 @@ draw_news() {
   nw=$(( W - 2 * MG )); nh=$(( NH - 12 ))
   box $(( NY + 6 )) "$MG" "$nw" "$nh" WHITE
   awk -v now="$(date +%s)" '{ l[NR] = $0 } END { if (NR) print l[int(now / 60) % NR + 1] }' "$NEWSFILE" 2>/dev/null > "$NEWSSHOWN"
+  x=$(trouble); [ -n "$x" ] && echo "$x" > "$NEWSSHOWN"
   IFS='|' read -r e src t sum < "$NEWSSHOWN"
   [ -n "$t" ] || { txt "$MED" 64 $(( NY + 6 + (nh - 64) / 2 )) 0 0 c "News needs Wi-Fi"; return; }
+  if [ "$src" = Clock ]; then p=$(fitpx SEMI 86 $(( nw - 12 )) "$t"); txt "$SEMI" "$p" $(( NY + NH / 2 - p * 516 / 1000 )) 0 0 c "$t"; return; fi
   by="$src  ·  $(ago "$e")"
   # The source and time follow the headline, smaller and lighter, always on the same line as its last word.
   sp=$(printf '\001'); by=$(echo "  ·  $by" | tr ' ' "$sp"); t0w=$t
@@ -1746,6 +1754,98 @@ touch_loop() {
   done
 }
 
+# ---- Watching over the clock (bin/watchdog.sh restarts it when it crashes or freezes) ----
+beat() { date +%s > "$BEAT-$1.new" && mv "$BEAT-$1.new" "$BEAT-$1"; }
+start_helper() { # start_helper NAME: run a background loop; HELPERS are their names, P_NAME its process
+  case $1 in
+    touch) touch_loop "$TOUCHDEV" & ;;
+    power) power_loop "$POWERDEV" & ;;
+    weather) weather_loop & ;;
+    matches) matches_loop & ;;
+    news) news_loop & ;;
+    sync) sync_loop & ;;
+  esac
+  eval "P_$1=$!"
+  case " $HELPERS " in *" $1 "*) ;; *) HELPERS="$HELPERS $1";; esac
+  PIDS=""; for _h in $HELPERS; do eval "PIDS=\"\$PIDS \$P_$_h\""; done
+  echo $PIDS > /tmp/tableclock.pids
+}
+watch_helpers() { # start a loop again that died or hangs; fails after 5 in an hour
+  for _h in $HELPERS; do
+    eval "_p=\$P_$_h"; _b=$(cat "$BEAT-$_h" 2>/dev/null); _y=""
+    case $_h in weather) _l=$((WEATHER_EVERY + 900));; news) _l=$((NEWS_EVERY + 900));; *) _l=1800;; esac     # the most seconds between two beats
+    if ! kill -0 "$_p" 2>/dev/null; then _y="has died"
+    elif [ -n "$_b" ] && [ $(( $(date +%s) - _b )) -gt $_l ]; then _y="hangs"; fi
+    [ -n "$_y" ] || continue
+    HFAILS=$(( ${HFAILS:-0} + 1 ))
+    [ $HFAILS -gt 5 ] && { log "watch: $_h $_y, too often; restarting the clock"; return 1; }
+    log "watch: $_h $_y; starting it again"
+    pkill -9 -P "$_p" 2>/dev/null; kill -9 "$_p" 2>/dev/null; rm -f "$BEAT-$_h"
+    start_helper "$_h"
+  done
+}
+watch_over() { # once a minute; fails if only a restart can help. REDRAW=1: the screen must be drawn again
+  watch_helpers || return 1
+  [ "${DRAWBAD:-0}" -ge 3 ] && { log "watch: drawing fails; restarting the clock"; return 1; }
+  # the normal Kindle screen came back, or something turned the picture
+  if status lab126_gui 2>/dev/null | grep -q 'start/'; then
+    log "watch: the Kindle UI is running; stopping it"
+    trap '' TERM HUP; stop lab126_gui; sleep 5; trap cleanup INT TERM; REDRAW=1
+  fi
+  if [ -n "$FBROT" ] && [ "$(cat /sys/class/graphics/fb0/rotate 2>/dev/null)" != "$FBROT" ]; then
+    log "watch: the screen was turned; turning it back"
+    echo "$ROT" > /sys/class/graphics/fb0/rotate 2>/dev/null; REDRAW=1
+  fi
+  # who watches the watchdog
+  if [ -f /tmp/tableclock-watchdog.sh ] && ! kill -0 "$(cat /tmp/tableclock-watchdog.pid 2>/dev/null)" 2>/dev/null; then
+    log "watch: the watchdog has died; starting it again"
+    setsid nohup /bin/sh /tmp/tableclock-watchdog.sh < /dev/null >> "$SRC/watchdog.log" 2>&1 &
+  fi
+  if [ $((MINS % 60)) -eq 0 ]; then HFAILS=0; log "health: $(health)"; fi
+  return 0
+}
+battery() { # "99 Full": percent and state, nothing if unknown
+  for _d in /sys/class/power_supply/*; do
+    [ -f "$_d/capacity" ] && { echo "$(cat "$_d/capacity") $(cat "$_d/status" 2>/dev/null)"; return; }
+  done
+}
+online() { # when the internet last worked (epoch), nothing if not yet
+  for _f in "$WEATHER_OK" "$MATCHES_OK" "$NEWS_OK"; do [ -s "$_f" ] && echo "$(cat "$_f")"; done | sort -n | tail -n 1
+}
+health() {
+  _n=$(date +%s); _o=$(online)
+  echo "battery $(battery), $(awk '/^(MemFree|Buffers|Cached):/ { s += $2 } END { printf "%d", s / 1024 }' /proc/meminfo 2>/dev/null) MB memory free, internet $(( (_n - ${_o:-0}) / 60 )) min ago, $(df -k /mnt/us 2>/dev/null | awk 'END { printf "%d", $(NF - 2) / 1024 }') MB storage free"
+}
+trouble() { # what only the owner can solve, as a story for the news section (see NEWSFILE)
+  _n=$(date +%s); set -- $(battery)
+  if [ -n "$1" ] && [ "$1" -le 30 ]; then
+    case $2 in Charging|Full) ;; *) echo "$_n|Clock|Battery at $1%: plug in the Kindle|The Kindle is not charging. Check the cable and the charger."; return;; esac
+  fi
+  _o=$(online); _o=${_o:-$START}; [ -n "$_o" ] || return
+  # no internet for an hour: every other minute, between the stories
+  if [ $((_n - _o)) -ge 3600 ] && { [ $((_n / 60 % 2)) -eq 0 ] || [ ! -s "$NEWSFILE" ]; }; then
+    set -- $(local_time "$_o")
+    echo "$_n|Clock|No internet since $([ $((_n - _o)) -ge 72000 ] && echo "$3 $(echo "$MONS" | cut -d' ' -f"$2"), ")$(hm "$4")|The weather, matches and news can't be updated. The clock keeps trying to connect by itself. If this lasts, check the Wi-Fi router."
+  fi
+}
+http_time() { # http_time URL -> the time of that server (epoch)
+  curl -sI -m 10 "$1" 2>/dev/null | tr -d '\r' | awk "$UTC_EPOCH"'
+    tolower($1) == "date:" && $6 ~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ && (m = index("JanFebMarAprMayJunJulAugSepOctNovDec", $4)) {
+      printf "%d\n", ep(sprintf("%04d-%02d-%02dT%s", $5, (m + 2) / 3, $3, $6)) + substr($6, 7, 2); exit }'
+}
+check_time() { # once an hour: correct the Kindle's time if two servers agree that it is 3 seconds off or more
+  _n=$(date +%s); [ $((_n - ${TIMEAT:-0})) -ge 3600 ] || [ "$_n" -lt "${TIMEAT:-0}" ] || return 0
+  _a=$(http_time http://api.open-meteo.com/); [ -n "$_a" ] || return 0
+  _a=$(( _a - $(date +%s) )); _b=$(http_time http://site.api.espn.com/); [ -n "$_b" ] || return 0
+  _b=$(( _b - $(date +%s) )); TIMEAT=$_n
+  _d=$((_a - _b)); [ ${_d#-} -le 3 ] && [ ${_a#-} -ge 3 ] && [ ${_b#-} -ge 3 ] || return 0
+  if date -s "@$(( $(date +%s) + _a ))" >/dev/null 2>&1; then
+    date +%s > /tmp/tableclock.alive.t && mv /tmp/tableclock.alive.t /tmp/tableclock.alive      # not a frozen clock
+    for _h in weather matches news sync; do [ -f "$BEAT-$_h" ] && beat $_h; done
+    TIMEAT=$(date +%s); log "watch: the time was off by $((0 - _a)) s; corrected"
+  else log "watch: the time is off by $((0 - _a)) s; could not set it"; fi
+}
+
 # ---- Preview mode (used on the Mac to render the layout) -----------------------------
 if [ -n "$PREVIEW" ]; then
   [ -n "$PREVIEW_WEATHER" ] && update_weather >&2
@@ -1758,6 +1858,7 @@ if [ -n "$PREVIEW" ]; then
 fi
 
 # ---- Main -----------------------------------------------------------------------------
+
 cleanup() {
   log "stopping"
   touch /tmp/tableclock.exited   # tells the watchdog this was on purpose
@@ -1816,16 +1917,16 @@ done
 if echo x | od -An -tu2 >/dev/null 2>&1; then OD=1; else OD=0; fi
 log "touch device: $TOUCHDEV, power button: ${POWERDEV:-none, three taps exit} (od=$OD)"
 START=$(date +%s)
-[ -n "$TOUCHDEV" ] && { touch_loop "$TOUCHDEV" & PIDS="$PIDS $!"; }
-[ -n "$POWERDEV" ] && { power_loop "$POWERDEV" & PIDS="$PIDS $!"; }
-weather_loop & PIDS="$PIDS $!"
-[ "$MATCHES" != off ] && { matches_loop & PIDS="$PIDS $!"; }
-[ "$NEWS" != off ] && { news_loop & PIDS="$PIDS $!"; }
-[ -n "$SYNC_HOST" ] && [ -n "$SYNC_KEY" ] && { sync_loop & PIDS="$PIDS $!"; }
-echo $PIDS > /tmp/tableclock.pids
+rm -f "$BEAT"-*
+[ -n "$TOUCHDEV" ] && start_helper touch
+[ -n "$POWERDEV" ] && start_helper power
+start_helper weather
+[ "$MATCHES" != off ] && start_helper matches
+[ "$NEWS" != off ] && start_helper news
+[ -n "$SYNC_HOST" ] && [ -n "$SYNC_KEY" ] && start_helper sync
 
 echo "$ROT" > /sys/class/graphics/fb0/rotate 2>/dev/null || log "could not set rotation $ROT"
-log "rotation $ROT (fb=$(cat /sys/class/graphics/fb0/rotate 2>/dev/null))"
+FBROT=$(cat /sys/class/graphics/fb0/rotate 2>/dev/null); log "rotation $ROT (fb=$FBROT)"
 sleep 2   # give the first weather fetch a moment
 draw_all; refresh flash
 lastmin=$(date +%H%M); lastday=$(date +%d); MINS=0   # not a short name: the views use those, and a word in here would stop the clock
@@ -1865,10 +1966,8 @@ while [ ! -f "$STOP" ]; do
   if [ "$now" != "$lastmin" ]; then
     lastmin=$now; MINS=$((MINS + 1))
     date +%s > /tmp/tableclock.alive.$$ && mv /tmp/tableclock.alive.$$ /tmp/tableclock.alive
-    for p in $PIDS; do   # a helper (touch, power, weather, sync) died: let the watchdog restart us
-      kill -0 "$p" 2>/dev/null || { log "helper $p died; exiting for the watchdog"
-        for q in $PIDS; do kill "$q" 2>/dev/null; done; exit 1; }
-    done
+    watch_over || { for p in $PIDS; do kill "$p" 2>/dev/null; done; exit 1; }      # the watchdog restarts us
+    if [ -n "$REDRAW" ]; then REDRAW=""; echo "$VIEW" > "$VIEWFLAG"; VIEW=""; continue; fi
     if [ "$VIEW" != main ]; then
       case "$VIEW" in
         time) draw_view time; refresh;;
