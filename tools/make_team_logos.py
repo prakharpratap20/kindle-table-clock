@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Download the crests of a league's teams for the football matches (needs Pillow).
 
-Usage: tools/make_team_logos.py eng.1 uefa.champions      -> device/logos/teams/[92/|72/|40/|120/]ID.png
+Usage: tools/make_team_logos.py eng.1 uefa.champions      -> device/logos/teams/[92/|72/|40/|120/|170/]ID.png
 
 They come from the same public feed as the matches. Run it again when a new season
 brings other teams. Crests are trademarks, so they go in device/, which is not in git.
@@ -10,7 +10,7 @@ import io, json, os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageOps
 
-SIZES = {92: "92", 52: "", 72: "72", 40: "40", 120: "120"}     # px: folder. Beside a match (CREST in clock.sh), in the list of matches, on the league page, on the match page
+SIZES = {92: "92", 52: "", 72: "72", 40: "40", 120: "120", 170: "170"}     # px: folder. Beside a match (CREST in clock.sh), in the list of matches, on the league page, on the page before a match, on the page of a match
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "device", "logos", "teams")
 if len(sys.argv) < 2:
     sys.exit(__doc__)

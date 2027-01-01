@@ -196,8 +196,8 @@ the two places; several results take turns every minute.
 Several leagues work too, most important first: with `MATCHES="uefa.champions eng.1"`,
 Champions League matches come first when both are on, or start, at the same time.
 
-Tap a match for its page: the teams' season and last meetings before it, then the scorers and
-statistics, updated every minute. "League table" there opens the table and the league's next five matches.
+Tap a match for its page: the teams' season and last meetings before it, then the
+score, a timeline with the goals and red cards, and four statistics, updated every minute. "League table" there opens the table and the league's next five matches.
 
 To show the league's symbol beside the time of a match, run
 `tools/make_league_logo.py logo.png eng.1` on a PNG with a transparent background and

@@ -342,17 +342,34 @@ class Matches(ClockTest):
         self.sh("update_tables; update_match 77"); return self.draw("draw_view match:77")
 
     def test_page_of_a_live_match(self):
-        full = {k: (5, 9) for k in ("possessionPct totalShots shotsOnTarget blockedShots wonCorners offsides totalCrosses saves accuratePasses totalPasses totalTackles interceptions totalClearance foulsCommitted yellowCards redCards").split()}
-        goals = [(0, "kickoff", "x", "")] + [(11, "goal", "João Pedro", "7'"), (22, "penalty---scored", "Igor Thiago", "45'+2'"), (11, "own-goal", "Ilia Gruev", "50'"), (11, "goal", "João Pedro", "62'"), (22, "red-card", "Frank Onyeka", "66'"), (22, "yellow-card", "No Body", "67'")]
-        for ev, st in ((goals, full), ((), full), ([(11, "goal", f"Player Number {i}", f"{i}'") for i in range(8)], full), ((), None)):
-            c = self.live_page(summary("in", 3, 1, "68'", st, ev)); t = self.texts(c); self.on_screen(c)
-            self.assertIn("Leeds 3 - 1 Atlético", t); self.assertIn("68'", t); self.assertIn("live.png", self.images(c))
-            self.assertEqual("Interceptions" in t, st is not None)
-            if ev is goals:
-                for x in ("João Pedro 7', 62'", "Ilia Gruev 50' og", "Igor Thiago 45+2' pen", "Frank Onyeka (red card) 66'"): self.assertIn(x, t)
-                self.assertFalse([x for x in t if "Twice" in x or "Body" in x or "Helper" in x])
-        self.assertIn("58%", t); self.assertIn("90%", t); self.assertIn("50%", t)
-        self.assertIn("Half time", self.texts(self.live_page(summary(clock="HT")))); self.assertIn("Full time  ·  Old Ground", self.texts(self.live_page(summary("post", 2, 2))))
+        full = {k: (5, 9) for k in "possessionPct totalShots shotsOnTarget wonCorners offsides saves foulsCommitted".split()}
+        goals = [(0, "kickoff", "x", "")] + [(11, "goal", "João Pedro", "7'"), (22, "penalty---scored", "Igor Thiago", "45'+2'"), (11, "own-goal", "Ilia Gruev", "50'"), (11, "goal", "João Pedro", "62'"), (22, "red-card", "Virgil van Dijk", "66'"), (22, "yellow-card", "No Body", "67'")]
+        c = self.live_page(summary("in", 3, 1, "68'", full, goals)); t = self.texts(c); self.on_screen(c); m = [os.path.basename(x) if x.endswith("live.png") else x for x in self.images(c)]
+        for x in ("3 - 1", "Leeds", "Atlético", "68'", "Pedro 7'", "Pedro 62'", "Gruev 50' og", "Thiago 45+2' pen", "van Dijk 66'", "Possession", "5% – 95%", "Corners", "5 – 9"): self.assertIn(x, t)
+        self.assertFalse([x for x in t if "Twice" in x or "Body" in x or "Helper" in x or x in ("Offsides", "Saves", "Fouls")])
+        self.assertEqual([m.count(x) for x in ("live.png", "match/ball.png", "match/card.png", "match/now.png")], [1, 4, 1, 1])
+        for x in ("match/seg-557-2.png", "match/seg-557-1.png"): self.assertIn(x, m)                       # the first half over, the second begun
+        t = self.texts(self.live_page(summary("in", 0, 0, "3'", {"possessionPct": (61, 39), "totalShots": (0, 0), "wonCorners": (1, 0)})))
+        self.assertIn("61% – 39%", t); self.assertIn("1 – 0", t); self.assertNotIn("Shots", t)     # nothing to tell yet
+        self.assertIn("Statistics appear as the match goes on", self.texts(self.live_page(summary("in", 0, 0, "1'", {"totalShots": (0, 0)}))))
+        c = self.live_page(summary(clock="HT")); self.assertIn("Half time", self.texts(c)); self.assertNotIn("match/now.png", self.images(c)); self.assertIn("match/seg-557-0.png", self.images(c))
+        c = self.live_page(summary("post", 2, 2)); self.assertIn("Full time", self.texts(c)); self.assertNotIn("live.png", self.images(c)); self.assertEqual(self.images(c).count("match/seg-557-2.png"), 2)
+        c = self.live_page(summary("in", 2, 2, "105'")); self.assertIn("120'", self.texts(c)); self.assertEqual(self.images(c).count("match/seg-389-2.png"), 2); self.assertIn("match/seg-260-1.png", self.images(c))
+
+    def test_names_on_the_timeline_never_overlap(self):
+        few = [(11, "goal", "A Rudoni", "27'"), (22, "goal", "B Thiago", "45'")]
+        two = [(11, "goal", "A Barnes", "10'"), (11, "goal", "A Barnes", "20'")]
+        late = [(11 + 11 * (k % 2), "goal", "Alexis Mac Allister", f"90'+{k}'") for k in range(10)]
+        many = [(11, "goal", "Trent Alexander-Arnold", f"{5 * k + 1}'") for k in range(16)]
+        for ev, px in ((few, 60), (two, 60), (late, 38), (many, 38)):
+            c = self.live_page(summary("in", 9, 9, "90'+9'", events=ev)); self.on_screen(c)
+            n = [k for k in c if k.kind == "text" and k.px in (60, 46, 38) and 340 < k.top < 656 and k.text != "League table"]
+            self.assertEqual(len(n), len(ev)); self.assertEqual({k.px for k in n}, {px})
+            box = [(k.left, k.top, k.left + int(self.sh(f'textw MED {k.px} "{k.text}"')), k.top + k.px) for k in n]
+            box += [(k.x, k.y, k.x + 34, k.y + 34) for k in c if k.kind == "image" and k.file.endswith("ball.png")] if ev is not late else []
+            for i, a in enumerate(box):
+                self.assertGreaterEqual(a[0], 116); self.assertLessEqual(a[2], 1432); self.assertGreaterEqual(a[1], 344); self.assertLessEqual(a[3], 656)
+                for b in box[:i]: self.assertFalse(a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3], (a, b))
 
     def live_page(self, page):
         self.put(self.FILE, f"{epoch('2026-12-31 05:20')}|Leeds|Atlético|true|in|2|1|60'|20261231||||1:eng.1|11|22|77\n")
@@ -367,12 +384,13 @@ class Matches(ClockTest):
             self.put("k", "0"); self.put("calls", "")
             out = self.sh(f'STOP=$BOX/tmp/tableclock.stop; rm -f "$STOP"; layout; VIEW=main; PIDS=; {start}\nlastmin=x; echo {v} > "$VIEWFLAG"; . "$BOX/loop.sh"; wait; echo alive $((MINS))', "2026-12-31 06:31")
             self.assertTrue(out.endswith("alive 1"), (v, out, self.err)); self.assertEqual(self.err, "", v)
-            if v == "match:77": self.assertIn("match page updated", out); self.assertIn("A B 7'", self.texts([Call(l.split("\037")[:-1]) for l in self.get("calls").splitlines()]))
+            if v == "match:77": self.assertIn("match page updated", out); self.assertIn("B 7'", self.texts([Call(l.split("\037")[:-1]) for l in self.get("calls").splitlines()]))
 
     def test_match_page_without_data(self):
         self.live_page(summary()); page = "tmp/tableclock/match-77"; old = self.get(page); self.assertTrue(old)
         self.put("summary-77.json", "<html>"); self.sh("update_match 77", "2026-12-31 06:31"); self.assertEqual(self.get(page), old)      # a failure keeps the page
-        os.remove(self.p(page)); self.assertIn("Loading...", self.texts(self.draw("draw_view match:77")))
+        os.remove(self.p(page)); t = self.texts(self.draw("draw_view match:77"))
+        for x in ("Loading...", "2 - 1", "60'"): self.assertIn(x, t)             # until then what the list of matches says
         self.assertIn("This match is over", self.texts(self.draw("draw_view match:78")))
         for now, want in (("2026-12-31 05:19", "no"), ("2026-12-31 05:20", "yes"), ("2026-12-31 08:21", "no")): self.assertEqual(self.sh("match_on 77 && echo yes || echo no", now), want)
 

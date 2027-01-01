@@ -353,8 +353,6 @@ parse_match() {
     function st(t, n) { return numb(val(after(B[t], "\"name\":\"" n "\""), "\"displayValue\":\"")) }
     function row(l, h, a, p) { if (h != "" && a != "") printf "S|%s|%s|%s\n", l, (p ? int(h + 0.5) "%" : h), (p ? 100 - int(h + 0.5) "%" : a) }
     function stat(l, n) { row(l, st("h", n), st("a", n)) }
-    function pct(l, x, y,  h, a) { h = st("h", y) + 0; a = st("a", y) + 0
-      if (h && a) printf "S|%s|%d%%|%d%%\n", l, st("h", x) * 100 / h + 0.5, st("a", x) * 100 / a + 0.5 }
     { all = all $0 }
     END {
       h = after(all, "\"header\":{\"id\":"); if (h == "" || !index(all, "\"boxscore\":{")) exit
@@ -367,11 +365,7 @@ parse_match() {
       if (state == "pre") { stat("Goals scored", "totalGoals"); stat("Goals conceded", "goalsConceded") }
       else {
         if (st("h", "possessionPct") + st("a", "possessionPct") > 0) row("Possession", st("h", "possessionPct"), st("a", "possessionPct"), 1)
-        stat("Shots", "totalShots"); stat("On target", "shotsOnTarget"); stat("Blocked", "blockedShots"); stat("Corners", "wonCorners")
-        stat("Offsides", "offsides"); stat("Crosses", "totalCrosses"); stat("Saves", "saves")
-        stat("Passes", "totalPasses"); pct("Pass accuracy", "accuratePasses", "totalPasses")
-        stat("Tackles", "totalTackles"); stat("Interceptions", "interceptions"); stat("Clearances", "totalClearance")
-        stat("Fouls", "foulsCommitted"); stat("Yellow cards", "yellowCards"); stat("Red cards", "redCards")
+        stat("Shots", "totalShots"); stat("On target", "shotsOnTarget"); stat("Corners", "wonCorners")
       }
       n = split(upto(after(all, "\"lastFiveGames\":["), "\"leaders\":"), e, /"displayOrder":/); split("", f)
       for (i = 2; i <= n; i++) { w = (val(e[i], "\"team\":{\"id\":\"") == hid) ? "h" : "a"
@@ -381,15 +375,14 @@ parse_match() {
       for (i = 2; i <= n && i <= 6; i++) if (index(e[i], "\"completed\":true") && (d = val(e[i], "\"date\":\"")) != "") {
         x = side(e[i], "home"); y = side(e[i], "away")
         printf "M|%d|%s|%s|%s|%s\n", ep(d), numb(val(after(x, "\"team\":{"), "\"id\":\"")), numb(val(x, "\"score\":\"")), numb(val(y, "\"score\":\"")), numb(val(after(y, "\"team\":{"), "\"id\":\"")) }
-      n = split(upto(after(all, "\"keyEvents\":["), "\"commentary\":"), e, /[{]"id":"[0-9]+","type":[{]/); q = 0
+      n = split(upto(after(all, "\"keyEvents\":["), "\"commentary\":"), e, /[{]"id":"[0-9]+","type":[{]/)
       for (i = 2; i <= n; i++) { t = val(e[i], "\"type\":\""); red = (t ~ /red-card/)
         if ((!red && !index(e[i], "\"scoringPlay\":true")) || index(e[i], "\"shootout\":true")) continue
         w = (val(e[i], "\"team\":{\"id\":\"") == hid) ? "h" : "a"
         p = clean(val(after(e[i], "\"participants\":["), "\"displayName\":\"")); if (p == "") continue
-        c = val(after(e[i], "\"clock\":{"), "\"displayValue\":\""); gsub(/[^0-9+]/, "", c); c = c "\047"
-        if (t ~ /penalty/) c = c " pen"; if (t ~ /own/) c = c " og"
-        k = w "|" p (red ? " (red card)" : ""); if (!(k in L)) { O[++q] = k; L[k] = c } else L[k] = L[k] ", " c }
-      for (i = 1; i <= q; i++) printf "G|%s %s\n", O[i], L[O[i]]
+        c = val(after(e[i], "\"clock\":{"), "\"displayValue\":\""); gsub(/[^0-9+]/, "", c)
+        if (match(p, /^[^ ]+ /)) p = substr(p, RLENGTH + 1)       # without the first name
+        printf "E|%s|%d|%s|%s %s%s\n", w, c, red ? "card" : "ball", p, c "\047", (t ~ /penalty/) ? " pen" : (t ~ /own/) ? " og" : "" }
     }'
 }
 update_match() { # update_match MATCH-ID: fetch its page; the first line is the time
@@ -1359,7 +1352,8 @@ draw_table() {
 }
 
 # One match. Before it: how the teams are doing and their last meetings. From the start on:
-# the scorers and all the statistics, fetched again every minute while it is being played.
+# the score, a timeline with the goals and red cards, and four statistics, fetched again every
+# minute while it is being played.
 view_match() { # view_match MATCH-ID
   pg=$MPAGE-$1; MPT=""; [ -f "$pg" ] && read -r MPT < "$pg"
   t=$(next_matches 1 "$1")   # not inside the next line: some shells would run it with that IFS
@@ -1367,31 +1361,26 @@ view_match() { # view_match MATCH-ID
 $t
 EOF
   [ -n "$who" ] || { nodata "This match is over"; return; }
-  IFS='|' read -r _ hn an _ <<EOF
+  IFS='|' read -r _ hn an _ _ hs as c _ <<EOF
 $(awk -F'|' -v e="$1" '$16 == e' "$MATCHFILE")
 EOF
   # The page can be newer than the list of matches.
-  IFS='|' read -r _ st hs as c <<EOF
-$(grep '^H|' "$pg" 2>/dev/null)
+  st=""; x=$(grep '^H|' "$pg" 2>/dev/null)
+  case $x in "H|in|"*|"H|post|"*) IFS='|' read -r _ st hs as c <<EOF
+$x
 EOF
-  if [ "$st" = in ] && [ "$day" != Now ]; then who="$hn $hs - $as $an"; day=Live; [ "$c" = HT ] && at="Half time" || at=$c
-  elif [ "$st" = post ]; then who="$hn $hs - $as $an"; day=""; at="Full time"; fi
+  ;; esac
+  [ -n "$st$hs" ] && { view_played "$l"; return; }
   g=0; for x in "$hi:$VW_M" "$ai:$(( W - VW_M - 120 ))"; do
     [ -f "$LOGOS/teams/120/${x%:*}.png" ] && { img "$LOGOS/teams/120/${x%:*}.png" "${x#*:}" 34; g=144; }
   done
   r=$(( VW_M + g )); n=$(plain "$who"); p=$(fitpx SEMI 92 $(( W - 2 * r )) "$n")
   txt "$SEMI" "$p" $(( 26 + (92 - p) / 2 )) "$r" "$r" c "$who"
-  if [ "$day" = Live ]; then
-    x=$(( (W - LIVEW - 16 - $(textw REG 54 "$at")) / 2 ))
-    img "$DIR/fonts/live.png" "$x" 129; txt "$REG" 54 122 $(( x + LIVEW + 16 )) 0 l "$at"
-  else
-    t="${day:+$day  ·  }$at"; v=$(sed -n 's/^V|//p' "$pg" 2>/dev/null); [ -n "$v" ] && t="$t  ·  $v"
-    txt "$REG" "$(fitpx REG 50 $(( W - 2 * r )) "$(plain "$t")")" 124 "$r" "$r" c "$t"
-  fi
+  t="${day:+$day  ·  }$at"; v=$(sed -n 's/^V|//p' "$pg" 2>/dev/null); [ -n "$v" ] && t="$t  ·  $v"
+  txt "$REG" "$(fitpx REG 50 $(( W - 2 * r )) "$(plain "$t")")" 124 "$r" "$r" c "$t"
   box 196 "$VW_M" $(( W - 2 * VW_M )) 3 BLACK
   if [ ! -f "$pg" ]; then nodata "Loading..."
-  elif [ "$st" = pre ]; then match_preview "$l"
-  else match_stats; fi
+  else match_preview "$l"; fi
   [ -n "$l" ] && { img "$DIR/fonts/frames/330x60.png" "$VW_M" 1004; txt "$SEMI" 46 1010 "$VW_M" $(( W - VW_M - 330 )) c "League table"; }     # see on_tap
   txt "$REG" 34 1026 0 0 c "Tap anywhere else to go back"
 }
@@ -1424,34 +1413,103 @@ EOF
   done
   grep -q '^M|' "$pg" || txt "$MED" 50 540 780 "$VW_M" c "No earlier meetings"
 }
-match_stats() {
-  # scorers: under their team, up to 5 lines each
-  n=0; for x in h a; do k=$(grep -c "^G|$x|" "$pg"); [ "$k" -gt $n ] && n=$k; done; [ $n -gt 5 ] && n=5
-  y0=222
-  if [ $n -gt 0 ]; then
-    p=$(( 150 / n )); [ $p -gt 46 ] && p=46
-    for x in h a; do
-      y=212; grep "^G|$x|" "$pg" | head -n 5 | while IFS='|' read -r _ _ t; do
-        q=$(fitpx REG $p 640 "$(plain "$t")")
-        if [ $x = h ]; then txt "$REG" "$q" "$y" "$VW_M" 0 l "$t"; else txt "$REG" "$q" "$y" $(( W - VW_M - 6 - $(textw REG "$q" "$(plain "$t")") )) 0 l "$t"; fi
-        y=$(( y + p ))
-      done
-    done
-    y0=$(( 212 + n * p + 14 )); box "$y0" "$VW_M" $(( W - 2 * VW_M )) 1 BLACK; y0=$(( y0 + 16 ))
-  fi
-  # statistics in two columns: home, label, away over a bar with the share of the home team
-  n=$(grep -c '^S|' "$pg"); [ "$n" -gt 0 ] || { nodata "No statistics yet"; return; }
-  per=$(( (n + 1) / 2 )); rh=$(( (1018 - y0) / per )); [ $rh -gt 96 ] && rh=96; i=0
-  box "$y0" 723 2 $(( per * rh - 16 )) BLACK
-  grep '^S|' "$pg" | awk -F'|' '{ a = $3 + 0; b = $4 + 0; print $2 "|" $3 "|" $4 "|" ((a + b > 0) ? int(612 * a / (a + b)) : -1) }' |
-  while IFS='|' read -r lb a b f; do
-    x=$VW_M; [ $i -ge $per ] && x=780; y=$(( y0 + (i % per) * rh )); r=$(( W - x - 612 ))
-    txt "$SEMI" 48 "$y" "$x" 0 l "$a"; txt "$REG" 42 $(( y + 3 )) "$x" "$r" c "$lb"; rtxt "$SEMI" SEMI 48 "$y" $(( x + 612 )) "$b"
-    box $(( y + 52 )) "$x" 612 10 BLACK
-    if [ "$f" -lt 0 ]; then box $(( y + 54 )) $(( x + 2 )) 608 6 WHITE
-    elif [ "$f" -lt 610 ]; then [ "$f" -lt 2 ] && f=2; box $(( y + 54 )) $(( x + f )) $(( 610 - f )) 6 WHITE; fi
-    i=$((i + 1))
+view_played() { # view_played LEAGUE: a match that has begun or is over; uses the variables of view_match
+  panel 6 6 1436 324; panel 340 6 1436 320; panel 670 6 1436 324
+  # the teams and the score
+  [ -f "$LOGOS/teams/170/$hi.png" ] && [ -f "$LOGOS/teams/170/$ai.png" ] && g=170 || g=""
+  [ -n "$g" ] && { img "$LOGOS/teams/170/$hi.png" 155 24; img "$LOGOS/teams/170/$ai.png" 1123 24; }
+  OVER=-O; t="$hs - $as"; txt "$SEMI" "$(fitpx SEMI 216 500 "$t")" 3 0 0 c "$t"; OVER=""
+  for x in "20 968 $hn" "988 0 $an"; do
+    l=${x%% *}; x=${x#* }; r=${x%% *}; x=${x#* }; [ "$r" = 0 ] && r=20
+    p=$(fitpx SEMI 72 440 "$(plain "$x")"); txt "$SEMI" "$p" $(( (${g:-0} > 0 ? 254 : 168) - p * 516 / 1000 )) "$l" "$r" c "$x"
   done
+  [ -z "$st" ] && [ "$at" = "Full time" ] && st=post      # the page is not here yet: what the list says
+  if [ "$st" = post ]; then txt "$MED" 62 222 0 0 c "Full time"
+  elif [ -z "$st" ] && [ "$day" = Now ]; then txt "$REG" 62 222 0 0 c "$at"
+  else
+    [ "$c" = HT ] && at="Half time" || at=$c
+    x=$(( (W - LIVEW - 16 - $(textw REG 62 "$at")) / 2 ))
+    img "$DIR/fonts/live.png" "$x" 231; txt "$REG" 62 222 $(( x + LIVEW + 16 )) 0 l "$at"
+  fi
+  # the timeline: home above the line, away below
+  g=24; for x in "$hi 366" "$ai 542"; do [ -f "$LOGOS/teams/92/${x% *}.png" ] && img "$LOGOS/teams/92/${x% *}.png" $g "${x#* }"; done
+  [ "$st" = post ] && c=FT
+  timeline "$c" | while IFS='|' read -r k a b x t; do
+    case $k in
+      I) img "$DIR/fonts/match/$a.png" "$b" "$x";;
+      B) box 491 "$a" "$b" 18 BLACK;;
+      T) txt "$MED" "$a" "$b" "$x" 0 l "$t";;
+    esac
+  done
+  # the statistics that have something to tell
+  t=$(awk -F'|' '$1 == "H" { on = ($2 != "pre") } on && $1 == "S" && $3 + $4 > 0' "$pg" 2>/dev/null)
+  n=$(echo "$t" | grep -c '^S'); i=0
+  if [ "$n" -eq 0 ]; then
+    [ "$st" = post ] && t="No statistics for this match" || t="Statistics appear as the match goes on"
+    [ -f "$pg" ] || t="Loading..."
+    txt "$REG" 54 804 0 0 c "$t"
+  else
+    echo "$t" | while IFS='|' read -r _ lb a b; do
+      x=$(( 6 + 1436 * i / n )); r=$(( W - 6 - 1436 * (i + 1) / n )); t="$a – $b"
+      p=$(fitpx SEMI 108 $(( 1436 / n - 40 )) "$a - $b")
+      txt "$REG" 60 735 "$x" "$r" c "$lb"; txt "$SEMI" "$p" $(( 878 - p * 516 / 1000 )) "$x" "$r" c "$t"
+      [ $i -gt 0 ] && box 700 $(( x - 1 )) 3 264 BLACK
+      i=$((i + 1))
+    done
+  fi
+  [ -n "$1" ] && { img "$DIR/fonts/frames/330x60.png" 6 1004; txt "$SEMI" 46 1010 6 $(( W - 6 - 330 )) c "League table"; }     # see on_tap
+}
+# What to draw on the timeline: I|image|x|y, B|x|width (the minutes played) and T|px|top|x|text.
+# The names are as large as they fit beside each other: in one row, in two, then smaller, then only the minutes.
+timeline() { # timeline MINUTE|HT|FT
+  LC_ALL=C awk -F'|' -v now="$1" -v t="$MED_W" '
+    function tw(s, p,  i, v) { for (i = 1; i <= length(s); i++) v += WD[substr(s, i, 1)]; return int(v * p / 1000 + 1) }
+    function X(m,  k) { for (k = 1; k < segs && m > E[k]; k++); if (m > E[k]) m = E[k]; return int(P[k] + Z[k] * (m - B[k]) / (E[k] - B[k])) }
+    function line(k, from, to, w, x) { B[k] = from; E[k] = to; Z[k] = w; P[k] = x; segs = k }
+    # place(side, size, rows, how far a name may be from its goal) -> 1 if all fit; L and R are the places
+    function place(s, p, rows, far,  i, r, b, best, w, x, a, z, m) {
+      split("", end)
+      for (i = 1; i <= n[s]; i++) {
+        w = tw(T[s, i], p); x = M[s, i] - w / 2; if (x < LO) x = LO; if (x > HI - w) x = HI - w
+        best = 0
+        for (r = 1; r <= rows; r++) { b = (r in end && end[r] > x) ? end[r] : x; if (!best || b < a) { best = r; a = b } }
+        R[s, i] = best; end[best] = a + w + 26 }
+      for (r = 1; r <= rows; r++) {     # names that overlap move apart, both as far; then none may be left overlapping
+        m = 0; for (i = 1; i <= n[s]; i++) if (R[s, i] == r) { m++; I[m] = i; V[m] = tw(T[s, i], p); x = M[s, i] - V[m] / 2; U[m] = (x < LO) ? LO : (x > HI - V[m]) ? HI - V[m] : x }
+        for (b = 0; b < 30; b++) for (i = 1; i < m; i++) { z = U[i] + V[i] + 26 - U[i + 1]; if (z > 0) { U[i] -= z / 2; U[i + 1] += z / 2 } }
+        z = LO; for (i = 1; i <= m; i++) { if (U[i] < z) U[i] = z; z = U[i] + V[i] + 26 }
+        z = HI; for (i = m; i; i--) { if (U[i] + V[i] > z) U[i] = z - V[i]; z = U[i] - 26; L[s, I[i]] = U[i] } }
+      for (i = 1; i <= n[s]; i++) { w = tw(T[s, i], p); x = M[s, i] - w / 2; if (x < LO) x = LO; if (x > HI - w) x = HI - w
+        if (L[s, i] < LO || L[s, i] - x > far || x - L[s, i] > far) return 0 }
+      return 1 }
+    BEGIN { LO = 140; HI = 1424; A = " !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+      k = split(t, w, " "); for (i = 1; i <= k; i++) WD[substr(A, i, 1)] = w[i]
+      for (i = 192; i < 256; i++) WD[sprintf("%c", i)] = 560 }      # other letters: about this wide
+    $1 == "E" { i = ++n[$2]; at[$2, i] = $3; K[$2, i] = $4; T[$2, i] = $5; if ($3 > 90) long = 1 }
+    END {
+      if (now + 0 > 90) long = 1
+      cur = (now == "HT") ? 45 : (now == "FT") ? 120 : now + 0
+      if (long) { line(1, 0, 45, 389, 140); line(2, 45, 90, 389, 605); line(3, 90, 120, 260, 1070) }
+      else { line(1, 0, 45, 557, 140); line(2, 45, 90, 557, 773) }
+      for (k = 1; k <= segs; k++) {
+        on = (cur >= E[k]) ? 2 : (cur > B[k]) ? 1 : 0; printf "I|seg-%d-%d|%d|491\n", Z[k], on, P[k]
+        if (on == 1) { x = X(cur); if (x > P[k] + 9) printf "B|%d|%d\n", P[k] + 9, x - P[k] - 9; printf "I|now|%d|479\n", x - 21 }
+        s = (k == 1) ? "HT" : "90\047"; if (k < segs) printf "T|42|478|%d|%s\n", P[k] + Z[k] + 38 - tw(s, 42) / 2, s }
+      printf "T|42|478|%d|%s\n", P[segs] + Z[segs] + 14, long ? "120\047" : "90\047"
+      for (j = 1; j <= 2; j++) { s = substr("ha", j, 1)
+        for (i = 1; i <= n[s]; i++) { x = X(at[s, i]); if (i > 1 && x < M[s, i - 1] + 38) x = M[s, i - 1] + 38; M[s, i] = x }
+        z = HI - 17; for (i = n[s]; i; i--) { if (M[s, i] > z) M[s, i] = z; z = M[s, i] - 38 } }
+      split("60 46 38 38", px, " "); split("1 2 2 2", rows, " "); split("130 260 9999 9999", far, " ")
+      for (k = 1; k <= 4; k++) {
+        if (k == 4) for (i in T) sub(/^.* /, "", T[i])
+        ok = place("h", px[k], rows[k], far[k]); if (place("a", px[k], rows[k], far[k]) && ok) break }
+      if (k > 4) k = 4
+      for (j = 1; j <= 2; j++) { s = substr("ha", j, 1)
+        for (i = 1; i <= n[s]; i++) {
+          printf "I|%s|%d|%d\n", K[s, i], M[s, i] - (K[s, i] == "card" ? 13 : 17), (j == 1) ? 441 : 525
+          y = (rows[k] == 1) ? 102 : (R[s, i] == 1) ? 83 : 131; y = (j == 1) ? 500 - y : 500 + y
+          printf "T|%d|%d|%d|%s\n", px[k], y - px[k] * 0.516, L[s, i], T[s, i] } }
+    }' "$pg" 2>/dev/null
 }
 
 # The countdown picker, in two steps: a year of months (tap one), then that month's
