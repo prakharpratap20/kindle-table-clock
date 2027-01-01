@@ -850,9 +850,10 @@ fitpx() { # fitpx MED|SEMI|REG PX MAXW TEXT -> PX, or smaller so the text fits i
   _p=$(( $3 * 1000 / _w )); [ "$_p" -lt "$2" ] && echo "$_p" || echo "$2"
 }
 
-wraps() { # wraps MED|SEMI|REG PX MAXW LINES TEXT -> at most LINES lines no wider than MAXW, "…" if cut
+wraps() { # wraps MED|SEMI|REG PX MAXW LINES TEXT [PX2] -> at most LINES lines no wider than MAXW, "…" if cut
+  # PX2: the size of what follows the first \001 in TEXT
   case $1 in MED) _t=$MED_W;; SEMI) _t=$SEMI_W;; *) _t=$REG_W;; esac
-  T="$5" LC_ALL=C awk -v px="$2" -v max="$3" -v lines="$4" -v t="$_t" 'BEGIN {
+  T="$5" LC_ALL=C awk -v px="$2" -v px2="${6:-$2}" -v max="$3" -v lines="$4" -v t="$_t" 'BEGIN {
     n = split(t, w, " "); a = " !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     for (i = 1; i <= n; i++) W[substr(a, i, 1)] = w[i]
     for (i = 128; i < 256; i++) W[sprintf("%c", i)] = (i < 192) ? 0 : 560     # other letters: about this wide
@@ -863,7 +864,7 @@ wraps() { # wraps MED|SEMI|REG PX MAXW LINES TEXT -> at most LINES lines no wide
       l[k] = (l[k] == "") ? x[i] : l[k] " " x[i] }
     if (k > lines) { k = lines; while (width(l[k] "...") > max && sub(/ [^ ]*$/, "", l[k])) ; sub(/[ ,.:;-]+$/, "", l[k]); l[k] = l[k] "…" }
     for (i = 1; i <= k; i++) print l[i] }
-    function width(s,  i, v) { for (i = 1; i <= length(s); i++) v += W[substr(s, i, 1)]; return v * px / 1000 }'
+    function width(s,  i, v, c, p) { p = px; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if (c == "\001") p = px2; v += W[c] * p }; return v / 1000 }'
 }
 para() { # para FONT MED|SEMI|REG PX TOP LEFT MAXW LINES LINE-HEIGHT TEXT: a wrapped text; sets PY1, its end
   _f=$1; _px=$3; _y=$4; _x=$5; _lh=$8; _ls=$(wraps "$2" "$3" "$6" "$7" "$9")
@@ -886,29 +887,32 @@ draw_news() {
   IFS='|' read -r e src t sum < "$NEWSSHOWN"
   [ -n "$t" ] || { txt "$MED" 64 $(( NY + 6 + (nh - 64) / 2 )) 0 0 c "News needs Wi-Fi"; return; }
   by="$src  ·  $(ago "$e")"
-  # The source and time follow the headline, lighter, always on the same line as its last word.
+  # The source and time follow the headline, smaller and lighter, always on the same line as its last word.
   sp=$(printf '\001'); by=$(echo "  ·  $by" | tr ' ' "$sp"); t0w=$t
   while :; do
-    for x in "80 2 82" "74 2 80" "68 2 78" "60 2 74" "52 3 54"; do       # px, lines, line height: the largest that fits
-      set -- $x; l=$(wraps MED "$1" $(( nw - 12 )) 9 "$t$by"); n=$(echo "$l" | wc -l)
-      [ "$n" -le "$2" ] && [ "$(textw MED "$1" "$(echo "$l" | tail -n 1 | tr "$sp" ' ')")" -le $(( nw - 12 )) ] && break 2
+    for x in "86 2 78" "83 2 78" "80 2 78" "77 2 77" "74 2 76" "71 2 75" "68 2 74" "62 2 72" "56 3 52"; do      # px, lines, line height: the largest that fits
+      set -- $x; bp=$(( $1 * 7 / 10 )); [ $bp -lt 46 ] && bp=46        # px of the source and time
+      l=$(wraps MED "$1" $(( nw - 12 )) 9 "$t$by" $bp); n=$(echo "$l" | wc -l); z=$(echo "$l" | tail -n 1)
+      zw=$(( $(textw MED "$1" "${z%%"$sp"*}  ") + $(textw REG $bp "$(echo "${z#*"$sp"}" | tr "$sp" ' ')") ))
+      [ "$n" -le "$2" ] && [ $zw -le $(( nw - 12 )) ] && break 2
     done
     case "$t0w" in *" "*) ;; *) break;; esac
     t0w=${t0w% *}; t="$t0w…"                                     # too long even then: shorten it
   done
   for x in 50 58 66 74 82 90; do                                 # even lines: the narrowest that needs no more of them
-    m=$(wraps MED "$1" $(( nw * x / 100 )) 9 "$t$by"); [ "$(echo "$m" | wc -l)" -le "$n" ] && { l=$m; break; }
+    m=$(wraps MED "$1" $(( nw * x / 100 )) 9 "$t$by" $bp); [ "$(echo "$m" | wc -l)" -le "$n" ] && { l=$m; break; }
   done
-  y=$(( NY + 6 + (nh - n * $3 + $3 - $1) / 2 ))
+  y=$(( NY + 3 + (nh - n * $3 + $3 - $1) / 2 )); OVER=-O       # the lines are close: no strip over the one above
   echo "$l" | while IFS= read -r x; do
     case "$x" in
       *"·$sp"*) a=$(echo "${x%%"·$sp"*}" | tr "$sp" ' '); b=$(echo "·$sp${x#*"·$sp"}" | tr "$sp" ' '); aw=$(textw MED "$1" "$a")
-        lx=$(( MG + (nw - aw - $(textw REG "$1" "$b")) / 2 )); [ $lx -lt "$MG" ] && lx=$MG
-        txt "$MED" "$1" "$y" "$lx" 0 l "$a"; txt "$REG" "$1" "$y" $(( lx + aw )) 0 l "$b";;
+        lx=$(( MG + (nw - aw - $(textw REG $bp "$b")) / 2 )); [ $lx -lt "$MG" ] && lx=$MG
+        txt "$MED" "$1" "$y" "$lx" 0 l "$a"; txt "$REG" $bp $(( y + ($1 - bp) * 794 / 1000 )) $(( lx + aw )) 0 l "$b";;
       *) txt "$MED" "$1" "$y" "$MG" "$MG" c "$x";;
     esac
     y=$(( y + $3 ))
   done
+  OVER=""
 }
 refresh_news() { refresh $(( NY + 6 )) "$MG" $(( W - 2 * MG )) $(( NH - 12 )); }
 

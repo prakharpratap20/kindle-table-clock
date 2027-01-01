@@ -688,9 +688,10 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
             self.put("tmp/tableclock/news", f"{epoch(self.NOW) - 3600}|Times of India|{head}|\n")
             calls = [c for c in self.home() if c.kind == "text" and 892 <= c.top]
             self.assertTrue(calls[-1].text.endswith("Times of India  ·  1 h ago"), calls[-1].text)      # whole, at the end
-            self.assertEqual(calls[-1].top, calls[-2].top); self.assertRegex(calls[-2].text, "Headline|ship")   # never on a line of its own
+            a, b = calls[-2:]; self.assertAlmostEqual(a.top + a.px * .794, b.top + b.px * .794, delta=1.5)       # same baseline
+            self.assertLess(b.px, a.px); self.assertGreaterEqual(b.px, 46); self.assertRegex(calls[-2].text, "Headline|ship")   # never on a line of its own
             self.assertEqual(sum(c.text.count("Headline") for c in calls) == n, n < 30)
-            self.assertGreaterEqual(calls[0].top, 894); self.assertLessEqual(calls[-1].top + calls[-1].px, 1064); self.assertGreaterEqual(calls[0].px, 52)
+            self.assertGreaterEqual(calls[0].top + calls[0].px * .2, 904); self.assertLessEqual(a.top + a.px, 1060); self.assertGreaterEqual(calls[0].px, 56)
             for c in calls:
                 w = int(self.sh(f'textw {"REG" if "Regular" in c.regular else "MED"} {c.px} "{c.text}"')); self.assertLessEqual(w, 1400)
                 if "-m" not in c.args: self.assertTrue(c.left >= 24 and c.left + w <= 1424, (c.left, w))
