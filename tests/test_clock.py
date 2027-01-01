@@ -607,6 +607,15 @@ class Weather(ClockTest):
                 self.assertEqual(struct.unpack(">II", f.read(24)[16:]), (156, 154))
         self.assertEqual(self.sh('icon 42; icon ""'), "")
 
+    def test_symbols_tell_the_weather_apart(self):
+        want = {0: "clear-day", 1: "mostly-day", 2: "partly-day", 3: "cloudy", 48: "fog", 51: "drizzle", 61: "rain-light", 63: "rain", 65: "rain-heavy", 82: "rain-heavy", 81: "showers-day",
+                57: "freezing", 66: "freezing", 73: "snow", 75: "snow-heavy", 95: "thunder", 99: "hail"}
+        self.assertEqual(self.sh("\n".join(f"icon {c}" for c in want)).splitlines(), list(want.values()))
+        self.assertEqual(self.sh("ID=0; icon 1; icon 80"), "mostly-night\nshowers-night")
+        used = set(self.sh("\n".join(f"ID={d}; icon {c}" for c in WMO for d in (0, 1))).splitlines())      # no symbol is missing, none is left over
+        self.assertEqual(used, {f[:-4] for f in os.listdir(CLOCK + "/fonts/weather")})
+        self.assertEqual(len(used), len({open(f"{CLOCK}/fonts/weather/{u}.png", "rb").read() for u in used}))
+
     def test_sun_by_day_moon_by_night(self):
         for now, want in (("07:09", "night"), ("07:10", "day"), ("17:34", "day"), ("17:35", "night"), ("00:00", "night"), ("08:09", "day")):
             self.assertEqual(self.sh("SR=0710 SS=1735; icon 0; icon 2", f"2026-12-31 {now}"), f"clear-{want}\npartly-{want}", now)

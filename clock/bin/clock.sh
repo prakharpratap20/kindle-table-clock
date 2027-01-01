@@ -819,9 +819,9 @@ icon() { # the symbol in fonts/weather/ for a weather code; sun or moon by today
   elif [ "$SR" -lt "$SS" ]; then { [ "$now" -lt "$SR" ] || [ "$now" -ge "$SS" ]; } && dn=night
   else [ "$now" -ge "$SS" ] && [ "$now" -lt "$SR" ] && dn=night; fi                        # sets after midnight
   case "$1" in
-    0) echo "clear-$dn";; 1|2) echo "partly-$dn";; 3) echo cloudy;; 45|48) echo fog;;
-    51|53|55|56|57) echo drizzle;; 61|63|65|66|67|80|81|82) echo rain;;
-    71|73|75|77|85|86) echo snow;; 95|96|99) echo thunder;;
+    0) echo "clear-$dn";; 1) echo "mostly-$dn";; 2) echo "partly-$dn";; 3) echo cloudy;; 45|48) echo fog;;
+    51|53|55) echo drizzle;; 56|57|66|67) echo freezing;; 61) echo rain-light;; 63) echo rain;; 65|82) echo rain-heavy;; 80|81) echo "showers-$dn";;
+    71|73|77|85) echo snow;; 75|86) echo snow-heavy;; 95) echo thunder;; 96|99) echo hail;;
   esac
 }
 load_weather() {

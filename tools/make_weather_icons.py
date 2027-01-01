@@ -1,50 +1,63 @@
 #!/usr/bin/env python3
-"""Draw the weather symbols in clock/fonts/weather/ (needs Pillow).
+"""Draw the weather symbols in clock/fonts/weather/ (needs Pillow): one for each kind of weather (see icon in clock.sh).
 
-Black line art on white, drawn in 120-unit coordinates, then as large as it fits in W x H px.
+Black line art on white, drawn in units of about 120 to a side, then as large as it fits in W x H px.
 Usage: tools/make_weather_icons.py [output folder]
 """
 import math, os, sys
 from PIL import Image, ImageDraw, ImageOps
 
-W, H, S, ST = 156, 154, 8, 8      # final px, supersampling, stroke width
+W, H, S, ST = 156, 154, 8, 7      # final px, supersampling, stroke width
+EDGE = 40                         # room around the drawing; what is left of it is cut off
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "clock", "fonts", "weather")
 
 
 class Icon:
     def __init__(self):
-        self.im = Image.new("L", (120 * S, 120 * S), 255)
-        self.d = ImageDraw.Draw(self.im)
+        self.im = Image.new("L", (200 * S, 200 * S), 255); self.d = ImageDraw.Draw(self.im)
 
-    def disc(self, x, y, r, c=0):
-        self.d.ellipse([(x - r) * S, (y - r) * S, (x + r) * S, (y + r) * S], fill=c)
+    def at(self, *p): return [((x + EDGE) * S, (y + EDGE) * S) for x, y in p]
+
+    def disc(self, x, y, r, c=0): self.d.ellipse(self.at((x - r, y - r), (x + r, y + r)), fill=c)
 
     def line(self, x0, y0, x1, y1, w=ST):   # round ends
-        self.d.line([x0 * S, y0 * S, x1 * S, y1 * S], fill=0, width=int(w * S))
+        self.d.line(self.at((x0, y0), (x1, y1)), fill=0, width=int(w * S))
         self.disc(x0, y0, w / 2); self.disc(x1, y1, w / 2)
 
     def sun(self, x, y, r, ray, rays=range(8)):
         for i in rays:
             a = math.pi * i / 4; c, s = math.cos(a), math.sin(a)
-            self.line(x + c * (r + 11), y + s * (r + 11), x + c * (r + 11 + ray), y + s * (r + 11 + ray))
+            self.line(x + c * (r + 9), y + s * (r + 9), x + c * (r + 9 + ray), y + s * (r + 9 + ray))
         self.disc(x, y, r); self.disc(x, y, r - ST, 255)
 
-    def moon(self, x, y, r):                # crescent outline: inner shape inset by the stroke
-        m = Image.new("L", self.im.size, 0); d = ImageDraw.Draw(m)
-        e = lambda cx, cy, q, c: d.ellipse([(cx - q) * S, (cy - q) * S, (cx + q) * S, (cy + q) * S], fill=c)
-        bx, by, br = x + r * .48, y - r * .38, r * .82
-        e(x, y, r, 255); e(bx, by, br, 0)
-        i = Image.new("L", self.im.size, 0); d = ImageDraw.Draw(i)
-        e(x, y, r - ST, 255); e(bx, by, br + ST, 0)
-        self.im.paste(0, mask=m); self.im.paste(255, mask=i)
+    def moon(self, x, y, r):                # crescent outline: the inner shape is inset by the stroke
+        for g, ink in ((0, 0), (ST, 255)):
+            m = Image.new("L", self.im.size, 0); d = ImageDraw.Draw(m)
+            bx, by, br = x + r * .48, y - r * .38, r * .82 + g
+            d.ellipse(self.at((x - r + g, y - r + g), (x + r - g, y + r - g)), fill=255); d.ellipse(self.at((bx - br, by - br), (bx + br, by + br)), fill=0)
+            self.im.paste(ink, mask=m)
 
-    def cloud(self, dy=0, dx=0):
-        def shape(g, c):                    # g: grow (+) or inset (-)
-            for x, y, r in ((34, 64, 20), (60, 50, 29), (88, 65, 19)):
-                self.disc(x + dx, y + dy, r + g, c)
-            self.d.rectangle([(34 + dx) * S, (58 + dy) * S, (88 + dx) * S, (84 + dy + g) * S], fill=c)
-        shape(6, 255); shape(0, 0); shape(-ST, 255)   # white gap to what is behind, outline, inside
+    def cloud(self, x=0, y=0, k=1):
+        for g, c in ((5, 255), (0, 0), (-ST, 255)):      # white gap to what is behind, outline, inside
+            for a, b, r in ((34, 64, 20), (60, 50, 29), (88, 65, 19)): self.disc(x + a * k, y + b * k, r * k + g, c)
+            self.d.rectangle(self.at((x + 34 * k, y + 58 * k), (x + 88 * k, y + 84 * k + g)), fill=c)
+
+    def drops(self, r, *p):
+        for x, y in p:
+            self.disc(x, y, r)
+            self.d.polygon(self.at((x - r * .93, y - r * .37), (x + r * .93, y - r * .37), (x + r * .25, y - r * 2.5), (x - r * .05, y - r * 2.6)), fill=0)
+
+    def streaks(self, y, length, *xs):
+        for x in xs: self.line(x, y, x - length * .42, y + length, 6)
+
+    def flakes(self, r, *p):
+        for x, y in p:
+            for k in range(3):
+                a = math.pi * k / 3 + math.pi / 6; c, s = math.cos(a) * r, math.sin(a) * r
+                self.line(x - c, y - s, x + c, y + s, 3.6)
+
+    def bolt(self, x, y): self.d.polygon(self.at(*((x + a, y + b) for a, b in ((10, 0), (-12, 25), (2, 25), (-8, 46), (20, 16), (6, 16), (16, 0)))), fill=0)
 
     def save(self, name):
         i = self.im.crop(ImageOps.invert(self.im).getbbox()); k = min(W / i.width, H / i.height)
@@ -52,30 +65,32 @@ class Icon:
         o = Image.new("L", (W, H), 255); o.paste(i, ((W - i.width) // 2, (H - i.height) // 2)); o.save(os.path.join(OUT, name + ".png"))
 
 
+def behind(i, day):                         # the sun or the moon behind a cloud
+    if day: i.sun(84, 26, 18, 8, (5, 6, 7, 0))
+    else: i.moon(86, 24, 27)
+
+
 os.makedirs(OUT, exist_ok=True)
-i = Icon(); i.sun(60, 60, 25, 13); i.save("clear-day")
-i = Icon(); i.moon(58, 62, 44); i.save("clear-night")
-i = Icon(); i.sun(76, 42, 17, 6, (5, 6, 7, 0)); i.cloud(22, -6); i.save("partly-day")
-i = Icon(); i.moon(84, 36, 28); i.cloud(22, -6); i.save("partly-night")
-i = Icon(); i.cloud(8); i.save("cloudy")
-i = Icon(); i.cloud(-13)
-for x0, x1, y in ((18, 102, 86), (32, 88, 102)): i.line(x0, y, x1, y)
+for day, n in ((True, "-day"), (False, "-night")):
+    i = Icon(); i.sun(60, 60, 27, 13) if day else i.moon(58, 62, 44); i.save("clear" + n)
+    i = Icon(); i.sun(66, 48, 27, 12, (0, 1, 4, 5, 6, 7)) if day else i.moon(66, 48, 42); i.cloud(-4, 54, .62); i.save("mostly" + n)
+    i = Icon(); behind(i, day); i.cloud(0, 14); i.save("partly" + n)
+    i = Icon(); behind(i, day); i.cloud(0, 8); i.drops(6, (36, 119), (61, 128), (86, 119)); i.save("showers" + n)
+i = Icon(); i.cloud(42, -8, .78); i.cloud(0, 14); i.save("cloudy")
+i = Icon(); i.cloud(0, -14)
+for x0, x1, y in ((14, 88, 82), (32, 108, 96), (14, 80, 110)): i.line(x0, y, x1, y)
 i.save("fog")
-i = Icon(); i.cloud(-13)
-for x, y in ((38, 84), (62, 84), (86, 84), (50, 103), (74, 103)): i.line(x, y, x - 2, y + 5)
-i.save("drizzle")
-i = Icon(); i.cloud(-13)
-for x in (40, 64, 88): i.line(x, 84, x - 10, 108)
-i.save("rain")
-i = Icon(); i.cloud(-13)
-for x, y in ((34, 88), (61, 98), (88, 88)):
-    for k in range(3):
-        a = math.pi * k / 3 + math.pi / 6; c, s = math.cos(a) * 10, math.sin(a) * 10
-        i.line(x - c, y - s, x + c, y + s, 4)
-i.save("snow")
-i = Icon(); i.cloud(-13)
-i.d.polygon([(p[0] * S, p[1] * S) for p in ((64, 77), (44, 99), (58, 99), (50, 118), (76, 92), (62, 92), (72, 77))], fill=0)
-i.save("thunder")
+i = Icon(); i.cloud(0, -14); i.drops(4.4, (40, 92), (62, 106), (84, 92)); i.save("drizzle")
+i = Icon(); i.cloud(0, -14); i.drops(6.6, (46, 102), (78, 102)); i.save("rain-light")
+i = Icon(); i.cloud(0, -14); i.drops(6.6, (34, 98), (61, 109), (88, 98)); i.save("rain")
+i = Icon(); i.cloud(0, -16); i.streaks(82, 31, 36, 54, 72, 90); i.save("rain-heavy")
+i = Icon(); i.cloud(0, -14); i.drops(6.6, (36, 102), (88, 102)); i.flakes(10, (62, 104)); i.save("freezing")
+i = Icon(); i.cloud(0, -14); i.flakes(11, (44, 96), (78, 96)); i.save("snow")
+i = Icon(); i.cloud(0, -16); i.flakes(9.5, (30, 86), (61, 86), (92, 86), (45, 108), (77, 108)); i.save("snow-heavy")
+i = Icon(); i.cloud(0, -16); i.bolt(60, 73); i.streaks(80, 24, 34, 98); i.save("thunder")
+i = Icon(); i.cloud(0, -16); i.bolt(60, 73)
+for x, y in ((28, 84), (36, 104), (92, 84), (86, 106)): i.disc(x, y, 5.6)
+i.save("hail")
 
 # The water drop beside the humidity on the main screen, 34 x 50, beside the weather folder.
 d = Image.new("L", (34 * S, 50 * S), 255); g = ImageDraw.Draw(d)
