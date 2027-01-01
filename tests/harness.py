@@ -18,7 +18,7 @@ STUBS = {
     # canned answers: $BOX/forecast.json and $BOX/air.json; no file = no network
     "curl": 'for u; do :; done; echo "$u" >> "$BOX/urls"\n'
             'l=${u%/s[ct][oa][rn]*}; l=${l##*/}; [ "$l" = eng.1 ] && l= || l=$l-\n'
-            'case "$u" in *timesofindia*) cat "$BOX/toi.xml";; *bbci*) cat "$BOX/bbc.xml";; *scoreboard?dates=*) cat "$BOX/${l}day-${u##*=}.json";; *scoreboard) cat "$BOX/${l}league.json";; */standings) cat "$BOX/${l}standings.json";; */summary*) cat "$BOX/summary-${u##*=}.json";;\n'
+            'case "$u" in *sport=cricket*) [ -f "$BOX/nocricket" ] || cat "$BOX/cricket-${u##*=}.json" 2>/dev/null || { [ -f "$BOX/nocricket" ] || echo \'{"sports":[{"leagues":[]}]}\'; };; *timesofindia*) cat "$BOX/toi.xml";; *bbci*) cat "$BOX/bbc.xml";; *scoreboard?dates=*) cat "$BOX/${l}day-${u##*=}.json";; *scoreboard) cat "$BOX/${l}league.json";; */standings) cat "$BOX/${l}standings.json";; */summary*) cat "$BOX/summary-${u##*=}.json";;\n'
             '*air-quality*) cat "$BOX/air.json";; *) cat "$BOX/forecast.json";; esac 2>/dev/null',
     "lipc-get-prop": 'case $2 in wirelessEnable) cat "$BOX/wifi";; cmState) cat "$BOX/state";; esac',
     "lipc-set-prop": 'echo "set $2=$3" >> "$BOX/lipc"; [ "$2" = wirelessEnable ] && echo "$3" > "$BOX/wifi"; exit 0',
@@ -69,6 +69,26 @@ def scoreboard(*matches, days=()):     # (utc start, home, away[, state[, time c
                             "scoringPlay": True, "ownGoal": len(g) > 3, "athletesInvolved": [{"shortName": g[1], "team": {"id": "9"}}]} for g in goals]}]})
     return json.dumps({"leagues": [{"id": "700", "uid": "s:600~l:700", "calendar": [f"{d}T08:00Z" for d in days]}], "events": ev},
                       separators=(",", ":"), ensure_ascii=False)
+
+
+def cricket(date="2026-12-31T04:30:00Z", state="pre", home="", away="", summary="", what="Live", kind="ODI", ev="900", teams=(("6", "India"), ("9", "Zimbabwe")), title="1st ODI (D/N)"):      # one match, as in the header feed
+    team = lambda w, t, sc: {"id": t[0], "uid": f"s:200~e:{ev}~c:{ev}~t:{t[0]}", "type": "team", "order": 1, "homeAway": w, "winner": False, "score": sc, "displayName": t[1], "name": "X"}
+    return json.dumps({"sports": [{"id": "200", "uid": "s:200", "name": "Cricket", "leagues": [{"id": "24283", "uid": "s:200~l:24283", "name": "Zimbabwe tour of India 2026/27", "events": [
+        {"recent": False, "id": ev, "competitionId": ev, "uid": f"s:200~e:{ev}~c:{ev}", "date": date, "timeValid": True, "name": "x", "title": title, "status": state, "summary": "Result", "eventType": kind,
+         "fullStatus": {"longSummary": "long", "summary": summary, "type": {"id": "1", "description": what, "state": state}},
+         "competitors": [team("home", teams[0], home), team("away", teams[1], away)]}]}]}]}, separators=(",", ":"))
+
+
+def cricket_page():
+    bat = lambda n, r, b, out: {"playerID": "1", "playerName": n, "dismissal": out, "runs": r, "ballsFaced": b, "fours": "2" if r else "", "sixes": "1" if r else ""}
+    bowl = lambda n, o, c, w: {"playerID": "1", "playerName": n, "overs": o, "maidens": "0", "conceded": c, "wickets": w}
+    card = lambda k, inn, t, pl: {"extras": "(b 8, w 2)", "runs": "1", "typeID": k, "inningsNumber": inn, "teamName": t, "playerDetails": pl}
+    meet = lambda y: {"gameDate": f"{y}-08-22T07:15Z", "homeTeamId": "9", "awayTeamId": "6", "homeTeamScore": "276 (49.3/50 ov, target 290)", "awayTeamScore": "289/8"}
+    return json.dumps({"gameInfo": {"venue": {"id": "1", "fullName": "Eden Gardens, Kolkata"}}, "headToHeadGames": [{"team": {"id": "6"}, "events": [meet(y) for y in (2022, 2021, 2020)]}, {"team": {"id": "9"}, "events": [meet(2022)]}],
+                       "matchcards": [card("11", "1", "Zimbabwe", [bat("Old Hand", "200", "90", "caught")]), card("12", "1", "India", [bowl("Wrong One", "9.0", "1", "9")]),
+                                      card("11", "2", "India", [bat("RG Sharma", "99", "80", "caught"), bat("Shubman Gill", "54", "60", "not out"), bat("V Kohli", "3", "1", "not out"), bat("KL Rahul", "", "", "")]),
+                                      card("12", "2", "Zimbabwe", [bowl("B Muzarabani", "7.0", "38", "2"), bowl("Sikandar Raza", "8.4", "44", "1"), bowl("X Costly", "9", "80", "1")])],
+                       "header": {"id": "900"}}, separators=(",", ":"))
 
 
 def standings(n, name="Team", zones=((4, "Up"), (99, ""))):      # n teams, last place first

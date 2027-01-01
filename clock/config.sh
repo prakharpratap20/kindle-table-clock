@@ -30,6 +30,10 @@ MIDDLE_CARD=aqi
 # MATCHES="uefa.champions eng.1" shows Champions League matches first when both are on.
 MATCHES=off
 
+# Cricket: one team's matches among those above, with its live score (needs MATCHES). The number is
+# the team's at ESPNcricinfo: 6 = India, 1812 = India Women, 2 = Australia, 1 = England; or off.
+CRICKET=off
+
 # News: a headline under the date, in place of the calendar (tap the date for that), and
 # another one every minute. Tap a headline for its summary. Sources:
 # toi = Times of India, bbc = BBC India, bbcworld = BBC World, hindu = The Hindu,

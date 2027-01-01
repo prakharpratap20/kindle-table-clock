@@ -79,3 +79,9 @@ i.save("thunder")
 d = Image.new("L", (34 * S, 50 * S), 255); g = ImageDraw.Draw(d)
 g.polygon([(17 * S, 0), (32 * S, 25 * S), (2 * S, 25 * S)], fill=0); g.ellipse([0, 16 * S, 34 * S - 1, 50 * S - 1], fill=0)
 d.resize((34, 50), Image.LANCZOS).save(os.path.join(os.path.dirname(OUT), "drop.png"))
+
+# The umbrella in its place when rain is on its way, 56 x 50.
+d = Image.new("L", (56 * S, 50 * S), 255); g = ImageDraw.Draw(d)
+g.pieslice([0, 2 * S, 56 * S - 1, 54 * S], 180, 360, fill=0); g.rectangle([26 * S, 0, 30 * S, 44 * S], fill=0)
+g.arc([13 * S, 34 * S, 30 * S, 50 * S - 1], 0, 180, fill=0, width=4 * S)
+d.resize((56, 50), Image.LANCZOS).save(os.path.join(os.path.dirname(OUT), "umbrella.png"))

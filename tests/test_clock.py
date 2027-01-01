@@ -1,6 +1,6 @@
 """Time, calendar, holidays, weather, air quality, countdown, views and touch."""
 import json, calendar, datetime as dt, glob, os, struct, subprocess, unittest
-from harness import Call, CLOCK, ROOT, SHELL, ClockTest, air, epoch, forecast, scoreboard, standings, summary
+from harness import Call, CLOCK, ROOT, SHELL, ClockTest, air, cricket, cricket_page, epoch, forecast, scoreboard, standings, summary
 
 DATES = [dt.date(2024, 2, 29), dt.date(2026, 12, 31), dt.date(2027, 1, 1), dt.date(2027, 3, 21), dt.date(2028, 2, 29), dt.date(2100, 3, 1)]
 WMO = [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]
@@ -486,6 +486,83 @@ class Matches(ClockTest):
         self.assertEqual(self.sh("layout; section_at 400 800", config="MATCHES=off"), "calendar")
 
 
+class Cricket(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
+    CONFIG = "AQI_SCALE=off; HOLIDAYS=off; MATCHES=eng.1; CRICKET=6; NEWS=toi"
+    FILE = "tmp/tableclock/cricket"
+    CHASE = dict(state="in", home="187/3 (31.4/50 ov, target 244)", away="243")
+
+    def feed(self, day="20261231", **kw): self.put(f"cricket-{day}.json", cricket(**kw))
+    def rows(self, now=None, n=2): return self.sh(f"next_matches {n}", now).splitlines()
+    def after(self, now=None, **kw): self.feed(**kw); self.sh("update_cricket", now); self.assertEqual(self.err, ""); return self.rows(now)
+
+    def test_before(self):
+        self.assertEqual(self.after(date="2026-12-31T20:00:00Z"), ["India v Zimbabwe|Today|8:00 PM  ·  1st ODI||||cricket|c6|c9|900"])
+        self.assertEqual(self.rows("2026-12-31 19:18"), ["India v Zimbabwe|Today|8:00 PM|42|||cricket|c6|c9|900"])
+        self.assertEqual(self.rows("2026-12-31 21:00"), ["India v Zimbabwe|Now|yet to start||||cricket|c6|c9|900"])           # rain
+        self.assertEqual(self.rows("2027-01-01 03:00"), [])
+        self.put("tmp/tableclock/matches", f"{epoch('2026-12-31 19:00')}|Early|X|true|pre||||20261231||||1:eng.1|1|2|7\n{epoch('2026-12-31 21:00')}|Later|X|true|pre||||20261231||||1:eng.1|1|2|8\n")
+        self.assertEqual([x.split("|")[0] for x in self.rows(n=3)], ["Early v X", "India v Zimbabwe", "Later v X"])
+
+    def test_live_rows(self):
+        for want, kw in (("India 187/3|Live|31.4 ov|57 to beat Zimbabwe|||cricket|c6", self.CHASE),
+                         ("Zimbabwe 98/2|Live|18 ov|against India|||cricket|c9", dict(state="in", away="98/2 (18/50 ov)")),
+                         ("Zimbabwe 311/5|Live||Innings break  ·  v India|||cricket|c9", dict(state="in", away="311/5", what="Innings break")),
+                         ("India v Zimbabwe|Live||Zimbabwe won toss & fielded|||cricket|c6", dict(state="in", summary="Zimbabwe won toss &amp; fielded")),
+                         ("India 457 & 103/6|Live|27.3 ov|75 to beat Zimbabwe|||cricket|c6", dict(state="in", home="457 & 103/6 (27.3 ov, target 178)", away="276 & 358/6d", kind="Test")),
+                         ("Zimbabwe 42/1|Live|13 ov|Zimbabwe trail by 41 runs|||cricket|c9", dict(state="in", home="83", away="42/1 (13 ov)", kind="Test", summary="Zimbabwe trail by 41 runs", what="Stumps"))):
+            self.assertEqual(self.after(**kw), [want + "||900"])
+        self.assertEqual(self.rows("2026-12-31 06:40")[0].split("|")[1], "Now")           # no news of it for 10 minutes: not "live"
+
+    def test_result(self):
+        self.after(**self.CHASE); over = dict(state="post", home="244/4", away="243", what="Result")
+        for want, text in (("India won|Over||by 6 wickets v Zimbabwe|||cricket|c6", "India won by 6 wkts (16b rem)"), ("Zimbabwe won|Over||by 3 runs v India|||cricket|c9", "Zimbabwe won by 3 runs (DLS)"),
+                           ("India v Zimbabwe|Over||No result|||cricket|c6", "No result"), ("India won|Over||by an innings & 2 runs v Zimbabwe|||cricket|c6", "India won by an inns &amp; 2 runs")):
+            self.assertEqual(self.after(summary=text, **over), [want + "||900"])
+        # it stays beside live football for an hour, and is gone after four
+        foot = lambda t: self.put("tmp/tableclock/matches", "".join(f"{epoch(t)}|F{k}|X|true|in|1|0|9'|20261231||||1:eng.1|1|2|{k}\n" for k in range(2)))
+        foot("2026-12-31 06:00"); self.assertEqual([x.split("|")[0][:5] for x in self.rows("2026-12-31 07:00")][0], "India")
+        self.assertNotIn("India", "".join(self.rows("2026-12-31 07:40"))); self.put("tmp/tableclock/matches", "")
+        self.assertEqual(len(self.rows("2026-12-31 10:00")), 1); self.assertEqual(self.rows("2026-12-31 10:31"), [])
+        # one that was over long before the clock saw it is not news
+        os.remove(self.p(self.FILE)); self.assertEqual(self.after(date="2026-12-30T04:30:00Z", summary="India won by 1 run", **over), [])
+
+    def test_fetching(self):
+        self.feed("20270102", ev="901", date="2027-01-02T08:30:00Z"); self.feed(**self.CHASE); self.put("urls", ""); self.sh("update_cricket")
+        u = self.get("urls").split(); self.assertEqual([u[0][-8:], u[-1][-8:], len(u)], ["20261230", "20270114", 16]); self.assertTrue(all(x.startswith("http://") and "team=6&" in x for x in u))
+        self.assertEqual([x.split("|")[15] for x in self.get(self.FILE).splitlines()], ["900", "901"])
+        self.put("urls", ""); self.feed(state="in", home="200/3 (33/50 ov, target 244)", away="243"); self.sh("update_cricket live")      # only the day of the one that is on
+        self.assertEqual(len(self.get("urls").split()), 1); self.assertIn("India 200/3", self.rows()[0]); self.assertEqual(len(self.get(self.FILE).splitlines()), 2)
+        self.put("nocricket", ""); old = self.get(self.FILE); self.assertIn("fetch failed", self.sh("update_cricket live; update_cricket")); self.assertEqual(self.get(self.FILE), old)
+        self.put("urls", ""); self.sh("update_cricket live", "2027-01-01 20:00"); self.assertEqual(self.get("urls"), "")                 # nothing is on
+
+    def page(self, now=None, **kw):
+        self.put("summary-900.json", cricket_page()); self.feed(**kw); self.sh("update_cricket; update_match 900", now); c = self.draw("draw_view match:900", now)
+        for k in c:
+            if k.kind == "text": self.assertLessEqual(k.top + k.px * .8, 1072); self.assertGreaterEqual(k.left, 0)
+        return self.texts(c)
+
+    def test_pages(self):
+        t = self.page(**self.CHASE)
+        for x in ("187/3", "31.4 overs", "Zimbabwe 243", "India batting", "Gill", "54*", "60 balls", "Kohli", "3*", "1 ball", "Zimbabwe bowling", "Muzarabani", "2/38", "7 overs", "Raza", "8.4 overs",
+                  "To win", "57", "Balls left", "110", "Run rate", "5.91", "Needed", "3.11", "1st ODI", "Zimbabwe tour of India"): self.assertIn(x, t)
+        self.assertFalse({"Sharma", "99", "Hand", "One", "Costly"} & set(t)); self.assertNotIn("League table", t)
+        t = self.page(state="in", home="98/2 (18 ov)"); self.assertIn("5.44", t); self.assertIn("192", t); self.assertIn("Fours", t)
+        t = self.page(state="post", home="244/4", away="243", summary="India won by 6 wkts (16b rem)")
+        for x in ("India won", "by 6 wickets", "244/4", "243", "Sharma", "99", "Gill"): self.assertIn(x, t)
+        t = self.page(date="2027-01-02T08:30:00Z")
+        for x in ("8:30 AM", "Sat 2 Jan", "1st ODI", "Eden Gardens, Kolkata", "Last meetings", "289/8", "276", "22 Aug 2022", "22 Aug 2020"): self.assertIn(x, t)
+        self.assertEqual(t.count("22 Aug 2022"), 1)
+        t = self.page("2026-12-31 06:30", date="2026-12-31T07:12:00Z"); self.assertIn("42 min", t); self.assertIn("Starts in", t)
+        os.remove(self.p("tmp/tableclock/match-900")); self.assertIn("Loading...", self.texts(self.draw("draw_view match:900")))
+
+    def test_on_the_main_screen(self):
+        self.weather(); self.after(**self.CHASE); c = self.draw(); t = self.texts(c)
+        for x in ("India 187/3", "31.4 ov", "57 to beat Zimbabwe"): self.assertIn(x, t)
+        self.assertIn("live.png", self.images(c)); self.assertEqual(self.get("tmp/tableclock.matches").split("|")[0], "900")
+        self.assertEqual(self.sh("match_on 900 && echo on"), "on"); self.assertEqual(self.sh("match_on 900 || echo off", "2027-01-01 20:00"), "off")
+        self.assertIn("India 187/3", self.texts(self.draw("draw_view matches")))
+
+
 class Weather(ClockTest):
     def saved(self):
         return dict(l.split("=", 1) for l in self.get("tmp/tableclock/weather").replace("'", "").splitlines())
@@ -608,6 +685,16 @@ class Weather(ClockTest):
         for s in ("8°", ".2", "Feels like 5.2°", "High 20.2°  ·  Low 6.2°", "77%", "9 km/h", "7:10 AM", "5:35 PM", "Bars: chance of rain", "Tomorrow  5° / 2°", "Snow  ·  Rain 96%"): self.assertIn(s, t)
         self.weather(HP="0 0 0 0 0 0 0 0 0 0 0 0")
         self.assertIn("No rain expected in the next 12 hours", self.texts(self.draw("draw_view weather")))
+
+    def test_rain_on_its_way(self):
+        none = "0 - 40 40 40 40 40 40 40 40 40 40"
+        for hp, now, want in ((none, "06:30", "77%"), ("0 - 40 40 50 90 40 40 40 40 40 40", "06:30", "10 AM"), ("0 0 0 0 0 0 0 0 0 0 0 60", "06:30", "5 PM"), ("80 0 0 0 0 0 0 0 0 0 0 0", "06:30", "Soon"),
+                              ("80 0 0 0 0 0 0 0 0 0 0 0", "07:10", "77%"), ("80 0 0 0 0 70 0 0 0 0 0 0", "07:10", "11 AM")):
+            self.weather(HP=hp); c = self.draw("draw_cards", "2026-12-31 " + now); self.assertIn(want, self.texts(c), (hp, now))
+            self.assertEqual(("umbrella.png" in self.images(c), "drop.png" in self.images(c)), (want != "77%", want == "77%"))
+        self.weather(HP="0 90 90 0 0 0 0 0 0 0 0 0", C=61); self.assertIn("77%", self.texts(self.draw("draw_cards")))      # it rains already, as the symbol shows
+        self.weather(HP="0 0 0 0 0 90 0 0 0 0 0 0", LO=-12, HI=-10); c = self.draw("draw_cards"); k = next(x for x in c if x.text == "11 AM")
+        self.assertLessEqual(k.left + int(self.sh(f'textw MED {k.px} "11 AM"')), 1448 - 20)
 
 
 class AirQuality(ClockTest):

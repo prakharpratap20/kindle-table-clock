@@ -13,7 +13,8 @@ Kindle boots, sits on its long side (landscape), and needs no app or account.
 </p>
 
 - **Clock**: large digits, 12-hour (with AM/PM) or 24-hour.
-- **Weather**: temperature, conditions (with a symbol), today's high/low and humidity, from
+- **Weather**: temperature, conditions (with a symbol), today's high/low and humidity
+  (or from which hour rain is likely in the next 12), from
   [Open-Meteo](https://open-meteo.com) (free, no API key).
 - **Air quality**: AQI on the US (EPA) or Indian (CPCB) scale, plus PM2.5.
 - **Calendar**: the current month with today highlighted.
@@ -206,6 +207,11 @@ Champions League matches come first when both are on, or start, at the same time
 
 Tap a match for its page: the teams' season and last meetings before it, then the
 score, a timeline with the goals and red cards, and four statistics, updated every minute. "League table" there opens the table and the league's next five matches.
+
+Set `CRICKET=6` for India's cricket matches too (other teams are in `config.sh`), from ESPNcricinfo's public
+feed. They come in order with the football; while one is on, and for an hour after it, it has one of the two
+places: the team that bats with its score and overs, and the runs it still needs. Its page shows who bats and bowls,
+the run rate, and what is left. `tools/make_team_logos.py cricket` downloads the flags.
 
 To show the league's symbol beside the time of a match, run
 `tools/make_league_logo.py logo.png eng.1` on a PNG with a transparent background and
