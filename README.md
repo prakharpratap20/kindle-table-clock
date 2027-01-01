@@ -25,10 +25,13 @@ Kindle boots, sits on its long side (landscape), and needs no app or account.
   quality card for the days left until a day you choose. Tap the card to pick the day
   on a calendar (arrows step through the months); it is remembered across restarts.
 - **Tap a section** to see it full screen with more detail: the time
-  (week, day of the year, sunrise and sunset), the month with holiday names, the
+  (week, day of the year, sunrise and sunset, with a stopwatch and a timer), the month with holiday names, the
   weather (next 12 hours and 3 days), air quality (both pollutants and a 24-hour
   chart) or the upcoming holidays. Any tap goes back; the other views also go back by
   themselves after 45 seconds, while the big clock stays until you tap.
+- **Stopwatch and timer**: tabs on the page of the time. Both keep counting when you leave the page, and a
+  timer also shows beside the date. Kindles have no speaker: when the timer ends, the whole screen
+  flashes black and white until you tap it.
 - Press the **power button** to exit back to the normal Kindle (three quick taps on Kindles where the
   clock can't find the power button).
 - **Watchdogs**: a crashed or frozen clock is restarted within minutes, and an update that keeps

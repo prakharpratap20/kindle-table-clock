@@ -21,6 +21,7 @@ for line in open(log):
         elif x == "-g": g = kv(a[i+1]); i += 1
         elif x == "-B": bg = a[i+1]; i += 1
         elif x == "-C": color = 255 if a[i+1] == "WHITE" else 0; i += 1
+        elif x == "-h": color = 255
         elif x.startswith("-"): opts.add(x)
         else: text = x
         i += 1

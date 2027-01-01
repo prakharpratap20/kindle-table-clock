@@ -67,6 +67,9 @@ NEWS_OK=$DIR/news_ok                       # when a news source last answered
 BEAT=/tmp/tableclock.beat                # + -NAME: when a background loop last went round (see watch_over)
 HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
 WIFIOFF=$SRC/wifi_off                    # exists while wifi_reconnect has Wi-Fi turned off
+UPTIME=${UPTIME:-/proc/uptime}
+SWFILE=/tmp/tableclock.stopwatch           # "on START" (when it was at 0, in tenths of a second of uptime) or "off ELAPSED"; no file = 0
+TMFILE=/tmp/tableclock.timer               # "on END MINUTES", "off LEFT MINUTES" (paused) or "set 0 MINUTES"
 PIDS=""
 
 log() { echo "$(date +%H:%M:%S) $*"; }
@@ -77,7 +80,7 @@ W=1448; H=1072                           # the screen, in landscape
 OVER=""                                    # -O: text without the white strip FBInk paints behind it
 txt() {
   _c=""; [ "$6" = c ] && _c=-m
-  _w=$OVER; [ "$8" = white ] && _w="-C WHITE -O"
+  _w=$OVER; [ "$8" = white ] && _w="-h -O"      # not -C WHITE: that comes out black
   _s=$7; case "$_s" in -*) _s="−${_s#-}";; esac   # a leading "-" (-5°) would be read as an option
   "$FBINK" -q -b $_c $_w -t regular="$1",px=$2,top=$3,left=$4,right=$5 "$_s"
 }
@@ -85,8 +88,8 @@ txt() {
 box() { "$FBINK" -q -b -B "$5" -k top=$1,left=$2,width=$3,height=$4; }
 img() { "$FBINK" -q -b -g file="$1",x=$2,y=$3; }
 panel() { img "$DIR/fonts/frames/$3x$4.png" "$2" "$1"; }   # panel TOP LEFT WIDTH HEIGHT: the rounded frame of a section, white inside
-refresh() { # refresh [flash] [top left width height]
-  _f=""; [ "$1" = flash ] && { _f=-f; shift; }
+refresh() { # refresh [flash|fast] [top left width height]; fast: pure black and white, leaves faint traces
+  _f=""; case $1 in flash) _f=-f; shift;; fast) _f="-W DU"; shift;; esac
   if [ $# -eq 4 ]; then "$FBINK" -q $_f -s top=$1,left=$2,width=$3,height=$4
   else "$FBINK" -q $_f -s; fi
   if [ $? = 0 ]; then DRAWBAD=0; else DRAWBAD=$(( ${DRAWBAD:-0} + 1 )); fi      # see watch_over
@@ -104,6 +107,7 @@ layout() {
   LW=914; MG=24                                   # left column width with its gap, margin of what is in the frames
   TTOP=28; DIGW=193; COLW=91                      # the time: its digits are images (fonts/time), this wide
   DTOP=392; DPX=66; DIC=49                        # the date: top, text px, its symbol
+  BDX=604; BDY=390                                # the timer beside it
   XL=6; FLW=902; FR=918; FRW=524; FW=1436         # frames: left and width of the two columns, width across both
   NY=892; NH=174                                  # the news
   BOT=1066; [ "$NEWS" != off ] && BOT=882         # where the columns end
@@ -142,10 +146,17 @@ draw_time() {
     else img "$DIR/fonts/time/$c.png" "$x" "$TTOP"; x=$(( x + DIGW )); fi
   done
   # calendar symbol, then the date, centred together
-  dl="$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"
-  p=$(fitpx SEMI "$DPX" $(( LW - 2 * MG - DIC - 18 )) "$dl"); x=$(( (LW - DIC - 18 - $(textw SEMI "$p" "$dl")) / 2 ))
+  dl="$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"; dw=$LW
+  timer_state; BADGE=""; [ "$TS" != set ] && { dl="$(date '+%a, ')$(num "$(date +%d)")$(date '+ %b')$ap"; dw=$(( BDX + 10 )); }      # shorter, for the timer beside it
+  p=$(fitpx SEMI "$DPX" $(( dw - 2 * MG - DIC - 18 )) "$dl"); x=$(( (dw - DIC - 18 - $(textw SEMI "$p" "$dl")) / 2 ))
   img "$DIR/fonts/calendar.png" "$x" $(( DTOP + 9 ))
   txt "$SEMI" "$p" $(( DTOP + (DPX - p) * 794 / 1000 )) $(( x + DIC + 18 )) 0 l "$dl"
+  [ "$TS" != set ] && draw_badge
+}
+draw_badge() { # the timer, while it is on or paused, right of the date
+  timer_left; if [ "$TS" = on ]; then BADGE="Timer $CT"; else BADGE="Paused $CT"; fi
+  img "$DIR/fonts/buttons/290x66.png" "$BDX" "$BDY"
+  _p=$(fitpx SEMI 64 258 "$BADGE"); txt "$SEMI" "$_p" $(( BDY + 33 - _p * 516 / 1000 )) "$BDX" $(( W - BDX - 290 )) c "$BADGE" white
 }
 refresh_time() { refresh 12 "$MG" $(( LW - 2 * MG )) 452; }
 # ---- Weather --------------------------------------------------------------------
@@ -1205,23 +1216,165 @@ view_title() { # view_title TITLE [HINT]: heading, a hint on the right, a line u
 }
 nodata() { txt "$MED" 72 480 0 0 c "$1"; }
 
+# ---- The page of the time: clock, stopwatch and timer, with tabs below ------------------
+# They count by the uptime, so that correcting the Kindle's time doesn't change them. All
+# state is in SWFILE and TMFILE: taps change those at once, the main loop draws what they say.
+up() { # sets NOWT, tenths of a second since the Kindle was started
+  if { read -r _u _x < "$UPTIME"; } 2>/dev/null; then _u=${_u%?}; NOWT=${_u%.*}${_u#*.}
+  else NOWT=$(( $(date +%s) % 100000000 * 10 )); fi
+}
+put() { echo "$2" > "$1.$$" && mv "$1.$$" "$1"; }      # put FILE TEXT, never half written
+sw_state() { # sets SS_ (on | off) and SV, the elapsed tenths
+  SS_=off; SV=0; { read -r SS_ SV < "$SWFILE"; } 2>/dev/null
+  up; [ "$SS_" = on ] && SV=$(( NOWT - SV )); [ "${SV:-0}" -ge 0 ] || { SS_=off; SV=0; }
+}
+timer_state() { # sets TS (on | off | set), TV and TM (minutes)
+  TS=set; TV=0; TM=10; { read -r TS TV TM < "$TMFILE"; } 2>/dev/null
+  up; [ "$TS" = on ] && [ $(( TV - NOWT )) -gt 60000 ] && { TS=set; TV=0; }      # left from before the Kindle was restarted
+  return 0
+}
+count() { # count SECONDS [HOURS]: sets CT, "03:27"; with HOURS "1:03:27" from an hour on
+  _m=$(( $1 / 60 )); _s=$(( $1 % 60 )); _h=""
+  [ -n "$2" ] && [ $_m -ge 60 ] && { _h=$(( _m / 60 % 100 )):; _m=$(( _m % 60 )); }
+  [ $_m -lt 10 ] && _m=0$_m; [ $_s -lt 10 ] && _s=0$_s; CT=$_h$_m:$_s
+}
+timer_left() { # sets CT, after timer_state
+  case $TS in on) _l=$(( (TV - NOWT + 9) / 10 )); [ $_l -ge 0 ] || _l=0;; off) _l=$(( (TV + 9) / 10 ));; *) _l=$(( TM * 60 ));; esac; count $_l
+}
+digits() { # digits FOLDER TOP TEXT [OLD]: large, centred; with OLD, of the same length, only what differs from it, shown at once
+  if [ "$1" = big ]; then _dw=248; _cw=117; else _dw=193; _cw=91; fi
+  _t=$3; _o=$4; _n=${#3}; _k=1; [ "$_n" -gt 5 ] && _k=2; _x=$(( (W - (_n - _k) * _dw - _k * _cw) / 2 ))
+  while [ -n "$_t" ]; do
+    _c=${_t%"${_t#?}"}; _t=${_t#?}; _q=${_o%"${_o#?}"}; _o=${_o#?}; _w=$_dw; _f=$_c; [ "$_c" = : ] && { _w=$_cw; _f=colon; }
+    if [ -z "$4" ]; then img "$DIR/fonts/$1/$_f.png" "$_x" "$2"
+    elif [ "$_c" != "$_q" ]; then "$FBINK" -q -W DU -g file="$DIR/fonts/$1/$_f.png",x=$_x,y=$2; fi
+    _x=$(( _x + _w ))
+  done
+}
+button() { # button TOP LEFT WIDTH HEIGHT PX TEXT [on]: on = white on black
+  _b=frames; _v=""; [ -n "$7" ] && { _b=buttons; _v=white; }
+  img "$DIR/fonts/$_b/$3x$4.png" "$2" "$1"; OVER=-O
+  txt "$SEMI" "$5" $(( $1 + $4 / 2 - $5 * 516 / 1000 )) "$2" $(( W - $2 - $3 )) c "$6" $_v; OVER=""
+}
+tabs() { # tabs NAME
+  _i=6
+  for _e in time:Clock stopwatch:Stopwatch timer:Timer main:Close; do
+    _a=""; [ "${_e%:*}" = "$1" ] && _a=on
+    button 946 $_i 352 120 74 "${_e#*:}" $_a; _i=$(( _i + 361 + (_i == 367) ))
+  done
+}
+tool_head() { # the time and the date, above the stopwatch and the timer
+  box 0 0 "$W" 112 WHITE
+  txt "$SEMI" 80 14 0 0 c "$(hm "$(date +%H%M)")  ·  $(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')"
+  box 112 6 1436 4 BLACK
+}
+tool_digits() { # tool_digits [OLD]: the stopwatch or the timer (VT); sets CT
+  if [ "$VT" = stopwatch ]; then sw_state; count $(( SV / 10 )) hours; else timer_state; timer_left; fi
+  if [ "$VT$TS" = timerset ]; then digits time 150 "$CT"
+  elif [ ${#CT} = 5 ]; then digits big 202 "$CT" "$1"
+  else digits time 254 "$CT" "$1"; fi
+}
+tool_body() { # the digits and the buttons
+  VT=$1; box 116 0 "$W" 820 WHITE; tool_digits; SHOWNT=$CT; r=Reset
+  if [ "$VT" = stopwatch ]; then k=$SS_; [ "$SS_$SV" = off0 ] && k=set; else k=$TS; r=Cancel; fi
+  case $k in
+    on) button 740 6 713 150 96 Pause on; button 740 729 713 150 96 $r;;
+    off) button 740 6 713 150 96 Resume on; button 740 729 713 150 96 $r;;
+    *) button 740 6 1436 150 96 Start on
+      [ "$VT" = timer ] && { button 223 6 260 200 180 "−"; button 223 1182 260 200 180 "+"; i=6
+        for m in $PRESETS; do a=""; [ "$m" = "$TM" ] && a=on; button 545 $i 231 150 72 "$m min" $a; i=$(( i + 241 )); done; };;
+  esac
+}
+PRESETS="1 5 10 15 30 60"
+view_stopwatch() { tool_head; tool_body stopwatch; tabs stopwatch; }
+view_timer() { tool_head; tool_body timer; tabs timer; }
+tool_again() { tool_body "$VIEW"; refresh 116 0 "$W" 820; }      # after one of its buttons
+tool_minute() { # a new minute: the time above, and the digits once more at full quality, against traces
+  VT=$VIEW; tool_head; tool_digits; SHOWNT=$CT; refresh 0 0 "$W" 730
+}
+view_timeup() { # view_timeup [white]: the end of the timer; tick makes it flash
+  timer_state; c=white; [ -n "$1" ] && c=""; b=BLACK; [ -n "$1" ] && b=WHITE; OVER=-O
+  box 0 0 "$W" "$H" $b
+  txt "$BEBAS" 700 10 0 0 c "00:00" $c
+  txt "$SEMI" 164 606 0 0 c "Time's up" $c
+  e=$(local_time $(( $(date +%s) - (NOWT - TV) / 10 )))
+  txt "$REG" 88 786 0 0 c "$TM min timer  ·  $(hm "${e##* }")" $c
+  txt "$REG" 70 944 0 0 c "Tap anywhere to stop" $c; OVER=""
+}
+tick() { # every round of the main loop: moves the stopwatch and the timer on; fails when the timer has just ended
+  timer_state
+  if [ "$TS" = on ] && [ "$NOWT" -ge "$TV" ] && [ "$VIEW" != timeup ]; then
+    log "timer: $TM min are over"; FLASHES=0; FLASHAT=$(( NOWT + 10 )); echo timeup > "$VIEWFLAG"; return 1
+  fi
+  case $VIEW in
+    stopwatch|timer) VT=$VIEW; [ "$VT" = stopwatch ] && sw_state
+      case $VT$SS_$TS in stopwatchon*|timer*on) VIEWAT=$(date +%s);; *) return 0;; esac      # stays while it runs
+      if [ "$VT" = stopwatch ]; then count $(( SV / 10 )) hours; else timer_left; fi
+      if [ ${#CT} != ${#SHOWNT} ]; then tool_again                                           # an hour: one more digit
+      elif [ "$CT" != "$SHOWNT" ]; then tool_digits "$SHOWNT"; SHOWNT=$CT; fi;;
+    timeup) VIEWAT=$(date +%s)                                                               # every second for 5 minutes, then every 10
+      if [ "$NOWT" -ge "${FLASHAT:-0}" ]; then
+        FLASHES=$(( ${FLASHES:-0} + 1 )); FLASHAT=$(( NOWT + (FLASHES < 300 ? 10 : 100) ))
+        if [ $(( FLASHES % 2 )) = 1 ]; then view_timeup white; else view_timeup; fi; refresh fast
+      fi;;
+    main) if [ "$TS" = on ]; then timer_left; [ "Timer $CT" = "$BADGE" ] || { draw_badge; refresh fast "$BDY" "$BDX" 290 66; }; fi;;
+  esac
+  return 0
+}
+tool_tap() { # tool_tap VIEW X Y: a tap on the page of the time; prints the view to show (nothing: no change). Fails on other pages
+  case $1 in
+    timeup) timer_state; put "$TMFILE" "set 0 $TM"; echo main; return 0;;
+    time|stopwatch|timer) ;;
+    *) return 1;;
+  esac
+  if [ "$3" -ge 930 ]; then
+    case $(( $2 * 4 / W )) in 0) echo time;; 1) echo stopwatch;; 2) echo timer;; *) echo main;; esac; return 0
+  fi
+  [ "$1" = time ] && { echo main; return 0; }
+  l=0; [ "$2" -lt $(( W / 2 )) ] && l=1; b=0; [ "$3" -ge 725 ] && [ "$3" -lt 905 ] && b=1
+  if [ "$1" = stopwatch ]; then
+    [ $b = 1 ] || return 0
+    sw_state
+    if [ "$SS_" = on ] && [ $l = 1 ]; then put "$SWFILE" "off $SV"
+    elif [ $l = 0 ] && [ "$SS_$SV" != off0 ]; then put "$SWFILE" "off 0"
+    else put "$SWFILE" "on $(( NOWT - SV ))"; fi
+    echo stopwatch; return 0
+  fi
+  timer_state
+  if [ "$TS" != set ]; then
+    [ $b = 1 ] || return 0
+    if [ $l = 0 ]; then put "$TMFILE" "set 0 $TM"
+    elif [ "$TS" = on ]; then put "$TMFILE" "off $(( TV - NOWT )) $TM"
+    else put "$TMFILE" "on $(( NOWT + TV )) $TM"; fi
+  elif [ $b = 1 ]; then put "$TMFILE" "on $(( NOWT + TM * 600 )) $TM"
+  else
+    m=$TM
+    if [ "$3" -ge 530 ] && [ "$3" -lt 710 ]; then m=$(word $(( $2 * 6 / W + 1 )) "$PRESETS")
+    elif [ "$3" -lt 530 ] && [ "$3" -ge 130 ] && [ "$2" -lt 290 ]; then m=$(( TM > 10 ? TM - 5 : TM - 1 ))       # by 1 up to 10, then by 5
+    elif [ "$3" -lt 530 ] && [ "$3" -ge 130 ] && [ "$2" -ge 1158 ]; then m=$(( TM < 10 ? TM + 1 : TM + 5 )); fi
+    [ "$m" -ge 1 ] && [ "$m" -le 95 ] && [ "$m" != "$TM" ] || return 0
+    put "$TMFILE" "set 0 $m"
+  fi
+  echo timer
+}
+
 view_time() {
   if [ "$H24" = 1 ]; then hh=$(date +%H); ap=""; else hh=$(num "$(date +%I)"); ap="  ·  $(date +%p)"; fi
-  txt "$BEBAS" 660 12 0 0 c "$hh:$(date +%M)"
-  txt "$SEMI" 88 562 0 0 c "$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B %Y')$ap"
+  digits big 20 "$hh:$(date +%M)"
+  txt "$SEMI" 104 508 0 0 c "$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B %Y')$ap"
   y=$(date +%Y); doy=$(num "$(date +%j)"); len=365
   if [ $((y % 4)) -eq 0 ] && { [ $((y % 100)) -ne 0 ] || [ $((y % 400)) -eq 0 ]; }; then len=366; fi
   left=$(( len - doy ))
   case $left in 0) lt="last day of the year";; 1) lt="1 day left";; *) lt="$left days left";; esac
-  txt "$REG" 62 712 0 0 c "Week $(num "$(date +%V)")  ·  Day $doy of $len  ·  $lt"
+  txt "$REG" 72 642 0 0 c "Week $(num "$(date +%V)")  ·  Day $doy of $len  ·  $lt"
   load_weather
   if [ -n "$SR" ] && [ -n "$SS" ]; then
     m=$(( $(num "$(echo "$SS" | cut -c1-2)") * 60 + $(num "$(echo "$SS" | cut -c3-4)") - $(num "$(echo "$SR" | cut -c1-2)") * 60 - $(num "$(echo "$SR" | cut -c3-4)") ))
-    txt "$REG" 62 812 0 0 c "Sunrise $(hm "$SR")  ·  Sunset $(hm "$SS")"
-    txt "$REG" 62 912 0 0 c "$((m / 60)) h $((m % 60)) min of daylight"
+    txt "$REG" 72 740 0 0 c "Sunrise $(hm "$SR")  ·  Sunset $(hm "$SS")"
+    txt "$REG" 72 838 0 0 c "$((m / 60)) h $((m % 60)) min of daylight"
   fi
+  tabs time
 }
-
 view_weather() {
   st=$(stale); view_title "Weather" "${st:+Updated $st}"
   load_weather
@@ -1931,7 +2084,7 @@ draw_view() { # draw_view NAME: one of the full-screen views
   layout
   box 0 0 "$W" "$H" WHITE
   case "$1" in
-    time) view_time;; weather) view_weather;; aqi) view_aqi;;
+    time) view_time;; stopwatch) view_stopwatch;; timer) view_timer;; timeup) view_timeup;; weather) view_weather;; aqi) view_aqi;;
     holidays) view_holidays;; calendar) view_calendar;; matches) view_matches;; countdown) view_countdown;;
     league:*) view_league "${1#*:}";;
     match:*) view_match "${1#*:}";;
@@ -1942,6 +2095,7 @@ section_at() { # section_at X Y -> which part of the screen is there
   if [ "$NEWS" != off ] && [ "$2" -ge $(( NY - 5 )) ]; then echo story
   elif [ "$1" -lt "$LW" ]; then
     if [ "$2" -lt $(( DTOP - 12 )) ]; then echo time
+    elif [ "$1" -ge "$BDX" ] && [ "$2" -lt $(( BDY + 76 )) ] && timer_state && [ "$TS" != set ]; then echo timer
     elif [ "$MATCHES" = off ] || [ "$2" -lt $(( MP - 5 )) ]; then echo calendar        # the date too
     else   # a match opens its own page
       row=$(( $2 < MP + MPH / 2 ? 1 : 2 )); m=$(cut -d'|' -f$row "$SHOWN" 2>/dev/null)
@@ -1994,6 +2148,7 @@ on_tap() { # $1,$2 raw touch position
         none) v="";;
         *) v=main;;
       esac
+    elif [ "$cur" != main ] && v=$(tool_tap "$cur" "$sx" "$sy"); then :
     elif [ "$cur" != main ]; then v=main
       case "$cur" in match:*)              # its button opens the league's table
         l=$(awk -F'|' -v e="${cur#*:}" '$16 == e { sub(/^[^:]*:/, "", $13); print $13; exit }' "$MATCHFILE" 2>/dev/null)
@@ -2162,7 +2317,7 @@ cleanup() {
   log "stopping"
   touch /tmp/tableclock.exited   # tells the watchdog this was on purpose
   for p in $PIDS; do kill "$p" 2>/dev/null; done
-  rm -f "$STOP" "$VIEWFLAG" "$VIEWCUR" "$CDMONTH"
+  rm -f "$STOP" "$VIEWFLAG" "$VIEWCUR" "$CDMONTH" "$SWFILE" "$TMFILE"
   echo 3 > /sys/class/graphics/fb0/rotate 2>/dev/null   # upright again for the Kindle UI
   [ -f "$WIFIOFF" ] && wifi_on
   lipc-set-prop com.lab126.powerd preventScreenSaver 0
@@ -2239,6 +2394,7 @@ while [ ! -f "$STOP" ]; do
     v=$(cat "$VIEWFLAG"); rm -f "$VIEWFLAG"; t0=$(date +%s)
     was=$VIEW
     if [ "$v" = main ]; then VIEW=main; draw_all
+    elif [ "$v" = "$was" ] && { [ "$v" = stopwatch ] || [ "$v" = timer ]; }; then VIEWAT=$(date +%s); tool_again; continue      # one of its buttons
     else VIEW=$v; VIEWAT=$(date +%s); draw_view "$VIEW"; fi
     echo "$VIEW" > "$VIEWCUR"
     if [ "$was" = "$VIEW" ]; then refresh; else refresh flash; fi   # paging in the picker: no flash
@@ -2246,6 +2402,7 @@ while [ ! -f "$STOP" ]; do
     case "$VIEW" in match:*) MID=${VIEW#*:}; MNEXT=0; for x in "$MPAGE"-*; do [ "$x" = "$MPAGE-$MID" ] || rm -f "$x"; done;; esac
     log "view: $VIEW ($(( $(date +%s) - t0 )) s)"
   fi
+  tick || continue
   # The page of a match: fetch it in the background, and draw it when it arrives. While the
   # match is on, that is every minute, and the page stays until tapped.
   case "$VIEW" in match:*)
@@ -2278,6 +2435,7 @@ while [ ! -f "$STOP" ]; do
     if [ "$VIEW" != main ]; then
       case "$VIEW" in
         time) draw_view time; refresh;;
+        stopwatch|timer) tool_minute;;
         story) if [ $((MINS % FLASH_EVERY)) -eq 0 ]; then draw_view story; refresh flash; else draw_reading; refresh 6 6 1436 142; fi;;
       esac
     elif [ "$(date +%d)" != "$lastday" ] || [ $((MINS % FLASH_EVERY)) -eq 0 ]; then
@@ -2296,7 +2454,7 @@ while [ ! -f "$STOP" ]; do
   elif [ "$VIEW" = main ] && [ "$MATCHES" != off ] && { [ "$MATCHFILE" -nt "$MDRAWN" ] || [ "$CRICKFILE" -nt "$MDRAWN" ]; }; then
     redraw_matches
   fi
-  # In a view, look for taps 5 times a second (busybox usleep); otherwise once a second.
-  if [ "$VIEW" != main ]; then usleep 200000 2>/dev/null || sleep 1; else sleep 1; fi
+  # In a view, or while the timer runs, look 5 times a second (busybox usleep); otherwise once a second.
+  if [ "$VIEW" != main ] || [ "$TS" = on ]; then usleep 200000 2>/dev/null || sleep 1; else sleep 1; fi
 done
 cleanup

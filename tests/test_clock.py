@@ -1,5 +1,5 @@
 """Time, calendar, holidays, weather, air quality, countdown, views and touch."""
-import json, calendar, datetime as dt, glob, os, struct, subprocess, unittest
+import json, calendar, datetime as dt, glob, os, re, struct, subprocess, unittest
 from harness import Call, CLOCK, ROOT, SHELL, ClockTest, air, cricket, cricket_page, epoch, forecast, scoreboard, standings, summary
 
 DATES = [dt.date(2024, 2, 29), dt.date(2026, 12, 31), dt.date(2027, 1, 1), dt.date(2027, 3, 21), dt.date(2028, 2, 29), dt.date(2100, 3, 1)]
@@ -987,6 +987,100 @@ class Touch(ClockTest):
     def test_power_button(self):
         self.ev((0, 1, 116, 1), (90, 1, 116, 0))
         self.assertIn("power button: exit", self.sh('OD=1; START=0; power_loop "$BOX/ev"'))
+
+
+class Tools(ClockTest):         # the stopwatch and the timer
+    SW, TM = "tmp/tableclock.stopwatch", "tmp/tableclock.timer"
+
+    def up(self, t): self.put("uptime", f"{t:.2f} 99.00\n")      # seconds since the Kindle was started
+
+    def run_(self, script, **kw): return self.sh(f'UPTIME="$BOX/uptime"; layout; {script}', **kw)
+
+    def tap(self, view, x, y): return self.run_(f"tool_tap {view} {x} {y}")
+
+    def shown(self, view):      # the large digits, as drawn
+        calls = self.draw(f'UPTIME="$BOX/uptime"; draw_view {view}'); d = [c for c in calls if c.kind == "image" and re.search("/fonts/(big|time)/", c.file)]
+        png = lambda c: struct.unpack(">II", open(c.file, "rb").read(24)[16:])[0]
+        for m, n in zip(d, d[1:]): self.assertEqual(m.x + png(m), n.x)
+        self.assertAlmostEqual(d[0].x, 1448 - d[-1].x - png(d[-1]), delta=1); self.assertGreaterEqual(d[0].x, 6)
+        return "".join(os.path.basename(c.file)[:-4].replace("colon", ":") for c in d), [t for t in self.texts(calls)]
+
+    def test_tabs(self):
+        for v in ("time", "stopwatch", "timer"):
+            self.assertEqual([self.tap(v, x, 1000) for x in (100, 540, 900, 1300)], ["time", "stopwatch", "timer", "main"])
+        self.assertEqual(self.tap("time", 700, 300), "main"); self.assertEqual(self.tap("stopwatch", 700, 300), "")
+        self.assertEqual(self.sh("tool_tap weather 1 1; echo $?"), "1")
+
+    def test_stopwatch(self):
+        self.up(1000); self.assertEqual(self.shown("stopwatch")[0], "00:00"); self.assertIn("Start", self.shown("stopwatch")[1])
+        self.assertEqual(self.tap("stopwatch", 1300, 800), "stopwatch"); self.up(1207.9)       # Start is as wide as the page
+        d, t = self.shown("stopwatch"); self.assertEqual(d, "03:27"); self.assertIn("Pause", t); self.assertIn("Reset", t)
+        self.tap("stopwatch", 300, 800); self.up(5000); d, t = self.shown("stopwatch"); self.assertEqual(d, "03:27"); self.assertIn("Resume", t)
+        self.tap("stopwatch", 300, 800); self.up(5010); self.assertEqual(self.shown("stopwatch")[0], "03:37")
+        self.up(5000 + 3600); self.assertEqual(self.shown("stopwatch")[0], "1:03:27"); self.up(5000 + 36000); self.assertEqual(self.shown("stopwatch")[0], "10:03:27")
+        self.tap("stopwatch", 1100, 800); self.assertEqual(self.shown("stopwatch")[0], "00:00"); self.assertIn("Start", self.shown("stopwatch")[1])
+
+    def test_set_the_timer(self):
+        self.up(1000); m = lambda: self.shown("timer")[0]; self.assertEqual(m(), "10:00")
+        for k, want in enumerate(("01", "05", "10", "15", "30", "60")): self.tap("timer", 6 + k * 241 + 115, 620); self.assertEqual(m(), want + ":00")
+        for x, want in ((1300, "65"), (100, "60"), (100, "55")): self.tap("timer", x, 320); self.assertEqual(m(), want + ":00")
+        self.tap("timer", 600, 620)
+        for x, want in ((100, "09"), (1300, "10"), (1300, "15")): self.tap("timer", x, 320); self.assertEqual(m(), want + ":00")
+        self.tap("timer", 100, 620); self.assertEqual(self.tap("timer", 100, 320), ""); self.assertEqual(m(), "01:00")       # the least
+        self.put(self.TM, "set 0 95\n"); self.assertEqual(self.tap("timer", 1300, 320), ""); self.assertEqual(m(), "95:00")
+        self.assertEqual(self.tap("timer", 724, 320), "")
+
+    def test_timer(self):
+        self.up(1000); self.tap("timer", 700, 800); self.up(1138.1); d, t = self.shown("timer"); self.assertEqual(d, "07:42"); self.assertIn("Cancel", t)
+        self.assertEqual(self.tap("timer", 300, 620), ""); self.assertEqual(self.shown("timer")[0], "07:42")              # no presets while it runs
+        self.tap("timer", 300, 800); self.up(3000); self.assertEqual(self.shown("timer")[0], "07:42"); self.assertIn("Resume", self.shown("timer")[1])
+        self.tap("timer", 300, 800); self.up(3001); self.assertEqual(self.shown("timer")[0], "07:41")
+        self.tap("timer", 1100, 800); self.assertEqual(self.shown("timer")[0], "10:00")
+
+    def test_the_end_of_the_timer(self):
+        self.up(1600); self.put(self.TM, "on 16001 10\n"); tick = 'log() { :; }; tick; echo "$?"'
+        for v in ("main", "stopwatch", "weather"): self.assertEqual(self.run_(f"VIEW={v}; CT=; SHOWNT=; BADGE='Timer 00:01'; {tick}"), "0")
+        self.up(1600.1)
+        for v in ("main", "stopwatch", "weather", "match:7"):
+            self.assertEqual(self.run_(f"VIEW={v}; {tick}"), "1"); self.assertEqual(self.get("tmp/tableclock.view"), "timeup\n"); os.remove(self.p("tmp/tableclock.view"))
+        self.up(1720.1); t = self.texts(self.draw('UPTIME="$BOX/uptime"; draw_view timeup')); self.assertIn("10 min timer  ·  6:28 AM", t); self.assertIn("Time's up", t)
+        for white in ("", "white"):
+            calls = self.draw(f'UPTIME="$BOX/uptime"; view_timeup {white}'); self.assertEqual(calls[0].color, "WHITE" if white else "BLACK")
+            self.assertEqual({"-h" in c.args for c in calls if c.kind == "text"}, {not white})
+        calls = self.draw('UPTIME="$BOX/uptime"; VIEW=timeup; FLASHAT=0; for i in 1 2 3; do tick; FLASHAT=0; done'); self.assertEqual([c.color for c in calls if c.kind == "box"], ["WHITE", "BLACK", "WHITE"])
+        self.assertEqual(self.tap("timeup", 5, 5), "main"); self.assertEqual(self.get(self.TM), "set 0 10\n"); self.assertEqual(self.run_(f"VIEW=main; {tick}"), "0")
+
+    def test_only_what_changed_is_drawn(self):
+        self.up(1029); self.put(self.SW, "on 10000\n"); files = lambda calls: [os.path.basename(c.file) for c in calls if c.kind == "image"]
+        pre = 'UPTIME="$BOX/uptime"; VIEW=stopwatch; SHOWNT='
+        self.assertEqual(files(self.draw(pre + "00:28; tick")), ["9.png"]); self.assertEqual(self.draw(pre + "00:29; tick"), [])
+        self.up(1030); self.assertEqual(files(self.draw(pre + "00:29; tick")), ["3.png", "0.png"])
+        for c in self.draw(pre + "00:29; tick"): self.assertNotIn("-b", c.args)                                          # on the screen at once
+        self.up(1000 + 3600); self.assertEqual(files(self.draw(pre + "59:59; tick"))[:7], ["1.png", "colon.png", "0.png", "0.png", "colon.png", "0.png", "0.png"])
+
+    def test_timer_on_the_main_screen(self):
+        self.up(1000); on = "NEWS=toi; MATCHES=eng.1; HOLIDAYS=india; MIDDLE_CARD=countdown"; go = 'UPTIME="$BOX/uptime"; '
+        for now in ("2026-12-31 06:30", "2026-09-30 22:58"):
+            self.put(self.TM, "set 0 10\n"); self.assertFalse([t for t in self.texts(self.draw(go + "draw_time", now, on)) if "Timer" in t])
+            for state, want in (("on 14620 10", "Timer 07:42"), ("off 4620 10", "Paused 07:42"), ("on 67000 95", "Timer 95:00")):
+                self.put(self.TM, state + "\n"); calls = self.draw(go + "draw_time", now, on); badge, = [c for c in calls if c.kind == "text" and c.text == want]; self.assertEqual(badge.left, 604)
+                date = next(c for c in calls if c.kind == "text" and c is not badge); w = int(self.sh(f"textw SEMI {date.px} '{date.text}'")); self.assertLessEqual(date.left + w, 604 - 10); self.assertGreaterEqual(date.px, 48)
+                self.assertLessEqual(int(self.sh(f"textw SEMI {badge.px} '{want}'")), 262)
+                self.assertEqual(self.run_("section_at 700 420; section_at 300 420; section_at 700 200", config=on).split(), ["timer", "calendar", "time"])
+        self.put(self.TM, "set 0 10\n"); self.assertEqual(self.run_("section_at 700 420", config=on), "calendar")
+
+    def test_left_from_before_a_restart(self):
+        self.up(100); self.put(self.SW, "on 50000\n"); self.put(self.TM, "on 900000 10\n"); self.assertEqual(self.shown("stopwatch")[0], "00:00"); self.assertEqual(self.shown("timer")[0], "10:00")
+
+    def test_nothing_touches(self):
+        self.up(1000); self.weather()
+        for v in ("time", "stopwatch", "timer"):
+            calls = self.draw(f'UPTIME="$BOX/uptime"; draw_view {v}'); b = []
+            for c in calls:
+                if c.kind == "image": w, h = struct.unpack(">II", open(c.file, "rb").read(24)[16:]); b.append((c.x, c.y, c.x + w, c.y + h))
+            for i, p in enumerate(b):
+                self.assertTrue(p[0] >= 6 and p[2] <= 1442 and p[3] <= 1066, p)
+                for q in b[i + 1:]: self.assertTrue(p[2] <= q[0] or q[2] <= p[0] or p[3] <= q[1] or q[3] <= p[1], (v, p, q))
 
 
 class Frames(ClockTest):        # every section has a frame, and nothing is drawn over one
