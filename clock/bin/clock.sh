@@ -819,13 +819,16 @@ draw_matches() { # the next two matches, one above the other: crest, names, cres
       txt "$SEMI" "$p" $(( cy - p * 516 / 1000 )) $(( x + CREST + 22 )) 0 l "$who"
     else p=$(fitpx SEMI 100 "$mw" "$n"); txt "$SEMI" "$p" $(( cy - p * 516 / 1000 )) "$ml" "$mr" c "$who"; fi
     if [ "$day" = Live ]; then y0=$y; y=$(( b - 126 )); draw_live; y=$y0
-    else                           # the league's symbol, day and time; in the last hour the minutes left instead of the day
+    else                           # the league's symbol, day and time; in the last hour only the minutes left
       l=${l:-${MATCHES%% *}}; iw=0; [ -f "$LOGOS/$l-mini.png" ] && iw=84
-      if [ -n "$sh" ]; then t=$at; sw=$(( 24 + 36 + $(textw SEMI 60 "Starts in $sh min") )); else t="$day  ·  $at"; sw=0; fi
-      p=$(fitpx REG 66 $(( mw - iw - sw )) "$t"); w=$(textw REG "$p" "$t"); x=$(( ml + (mw - iw - w - sw) / 2 ))
+      if [ -n "$sh" ]; then
+        x=$(( ml + (mw - iw - 36 - $(textw SEMI 60 "Starts in $sh min")) / 2 ))
+        img "$DIR/fonts/soon/$sh.png" $(( x + iw )) $(( b - 29 ))      # an image: white text from FBInk comes out black
+      else
+        t="$day  ·  $at"; p=$(fitpx REG 66 $(( mw - iw )) "$t"); x=$(( ml + (mw - iw - $(textw REG "$p" "$t")) / 2 ))
+        txt "$REG" "$p" $(( b - p * 516 / 1000 )) $(( x + iw )) 0 l "$t"
+      fi
       [ $iw -gt 0 ] && img "$LOGOS/$l-mini.png" "$x" $(( b - 35 ))
-      txt "$REG" "$p" $(( b - p * 516 / 1000 )) $(( x + iw )) 0 l "$t"
-      [ -n "$sh" ] && img "$DIR/fonts/soon/$sh.png" $(( x + iw + w + 24 )) $(( b - 29 ))      # an image: white text from FBInk comes out black
     fi
     y=$(( y + MPH / 2 - 1 ))
   done

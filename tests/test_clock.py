@@ -406,9 +406,9 @@ class Matches(ClockTest):
                 c = self.draw("draw_matches", now, f"MATCHES=eng.1; NEWS={news}"); soon = [x for x in c if x.kind == "image" and "/soon/" in x.file]
                 self.assertEqual([os.path.basename(x.file)[:-4] for x in soon], want, now)
                 for x in soon:
-                    w, h = struct.unpack(">II", open(x.file, "rb").read(24)[16:]); k = [y for y in c if y.text and y.text.endswith(" PM") and abs(y.top - x.y) < 20][0]
-                    self.assertLess(k.left + int(self.sh(f'textw REG {k.px} "{k.text}"')), x.x); self.assertLessEqual(x.x + w, 892)
-                    self.assertLessEqual(x.y + h, 878 if news == "toi" else 1062); self.assertNotIn("Today", k.text)
+                    w, h = struct.unpack(">II", open(x.file, "rb").read(24)[16:]); self.assertAlmostEqual(x.x + w / 2, 457, delta=3)       # centred (no logo here)
+                    self.assertFalse([y for y in c if y.text and abs(y.top - x.y) < 20])        # without the time
+                    self.assertLessEqual(x.y + h, 878 if news == "toi" else 1062)
 
     def test_every_minute_has_a_label(self):
         for n in range(1, 61):
