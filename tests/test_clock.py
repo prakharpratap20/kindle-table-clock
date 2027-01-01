@@ -9,8 +9,8 @@ WMO = [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 7
 class Time(ClockTest):
     def shown(self, now, config=""):      # the digits are images; then the date
         c = self.draw("draw_time", now=now, config=config); d = [x for x in c if "/time/" in (x.args and " ".join(x.args))]
-        for a, b in zip(d, d[1:]): self.assertEqual(b.x - a.x, 94 if "colon" in a.file else 200)        # side by side
-        self.assertGreaterEqual(d[0].x, 0); self.assertLessEqual(d[-1].x + 200, 914); self.assertAlmostEqual(d[0].x, 914 - d[-1].x - 200, delta=1)
+        for a, b in zip(d, d[1:]): self.assertEqual(b.x - a.x, 91 if "colon" in a.file else 193)        # side by side
+        self.assertGreaterEqual(d[0].x, 24); self.assertLessEqual(d[-1].x + 193, 890); self.assertAlmostEqual(d[0].x, 914 - d[-1].x - 193, delta=1)
         for x in d: self.assertTrue(os.path.exists(x.file))
         return ["".join(os.path.basename(x.file)[:-4].replace("colon", ":") for x in d)] + self.texts(c)
 
@@ -416,7 +416,7 @@ class Matches(ClockTest):
             if n != "logos": os.symlink(os.path.join(src, n), os.path.join(fonts, n))
         self.put("tmp/tableclock/fonts/logos/eng.1.png", "")
         c = self.draw(); l, = logos(c); m, = [x for x in c if x.text == "Nottm Forest v Crystal Palace"]
-        self.assertEqual((l.x, l.y), (24, 741)); self.assertGreaterEqual(m.left, l.x + 175)
+        self.assertEqual((l.x, l.y), (24, 743)); self.assertGreaterEqual(m.left, l.x + 175)
         self.assertLess(m.px, 80)                                 # shrunk to fit beside the logo
         self.assertEqual(logos(self.draw(config="MATCHES=esp.1")), [])   # another league
 
@@ -667,7 +667,7 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
 
     def home(self, now=None, config="MATCHES=eng.1"): return self.draw("draw_all", now, config)
 
-    def test_a_new_headline_every_minute_in_place_of_the_calendar(self):
+    def test_a_new_headline_every_minute(self):
         self.feeds(); self.sh("update_news"); seen = []
         for m in range(30, 36):
             t = self.texts(self.home(f"2026-12-31 06:{m}")); j = " ".join(" ".join(t).split()); seen += [x for x in ("B one", "T one", "T two", "B two", "T three") if x in j]; self.assertNotIn("M", t)
@@ -677,25 +677,21 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
         for n in (1, 2, 6, 9, 14, 30, 0):
             head = " ".join(["Headline"] * n) or "Headline: why they are in a 'seat-uationship'"; n = n or 1       # the last one ends in a long word
             self.put("tmp/tableclock/news", f"{epoch(self.NOW) - 3600}|Times of India|{head}|\n")
-            calls = [c for c in self.home() if c.kind == "text" and 479 <= c.top < 705 and c.left < 900]
+            calls = [c for c in self.home() if c.kind == "text" and 892 <= c.top]
             self.assertTrue(calls[-1].text.endswith("Times of India  ·  1 h ago"), calls[-1].text)      # whole, at the end
             self.assertEqual(calls[-1].top, calls[-2].top); self.assertRegex(calls[-2].text, "Headline|ship")   # never on a line of its own
             self.assertEqual(sum(c.text.count("Headline") for c in calls) == n, n < 30)
-            self.assertGreaterEqual(calls[0].top, 479); self.assertLessEqual(calls[-1].top + calls[-1].px, 712); self.assertGreaterEqual(calls[0].px, 52)
+            self.assertGreaterEqual(calls[0].top, 894); self.assertLessEqual(calls[-1].top + calls[-1].px, 1064); self.assertGreaterEqual(calls[0].px, 52)
             for c in calls:
-                w = int(self.sh(f'textw {"REG" if "Regular" in c.regular else "MED"} {c.px} "{c.text}"')); self.assertLessEqual(w, 866)
-                if "-m" not in c.args: self.assertTrue(c.left >= 24 and c.left + w <= 890, (c.left, w))
-
-    def test_without_matches_the_summary_is_shown_too(self):
-        self.feeds(); self.sh("update_news"); t = " ".join(self.texts(self.home("2026-12-31 06:30", "")) + self.texts(self.home("2026-12-31 06:31", "")) + self.texts(self.home("2026-12-31 06:32", "")))
-        self.assertTrue("Sum B" in t or "Officials" in t or "Sum 3" in t)
+                w = int(self.sh(f'textw {"REG" if "Regular" in c.regular else "MED"} {c.px} "{c.text}"')); self.assertLessEqual(w, 1400)
+                if "-m" not in c.args: self.assertTrue(c.left >= 24 and c.left + w <= 1424, (c.left, w))
 
     def test_story(self):
         time = [c.args for c in self.draw("draw_time")]
         for line, want in (("B one|Sum B", ["B one", "Sum B"]), ("T one|", ["T one", "X gives no summary for this story."]), ("T two|" + self.LONG, ["T two"])):
             self.put("tmp/tableclock.news", f"{epoch(self.NOW)}|X|{line}\n"); calls = self.draw("draw_view story"); t = self.texts(calls)
             for x in want: self.assertIn(x, t)
-            self.assertEqual([c.args for c in calls][1:len(time) + 1], time)      # the time as on the main screen
+            self.assertEqual([c.args for c in calls][3:len(time) + 3], time)      # the time as on the main screen
             for c in calls:
                 if c.kind == "text": self.assertTrue(0 <= c.top and c.top + c.px <= 1072 and 0 <= c.left < 1448, c.args)
         self.assertEqual(" ".join(t).count("district"), 9)                               # all of a long summary
@@ -723,15 +719,16 @@ class Touch(ClockTest):
     def test_sections_open_their_view(self):
         for x, y, v in ((400, 200, "time"), (400, 800, "calendar"), (1200, 150, "weather"), (1200, 500, "countdown"), (1200, 900, "holidays")):
             self.assertEqual(self.tap(x, y), v)
-        self.assertEqual(self.tap(1200, 500, config="MIDDLE_CARD=aqi"), "aqi")
-        self.assertEqual(self.tap(1200, 900, config="HOLIDAYS=off"), "")
+        self.assertEqual(self.tap(1200, 500, config="MIDDLE_CARD=aqi; AQI_SCALE=us"), "aqi")
+        self.assertEqual(self.tap(1200, 500, config="MIDDLE_CARD=aqi"), "holidays")      # air quality off: the holiday card takes its place
+        self.assertEqual(self.tap(1200, 900, config="HOLIDAYS=off"), "countdown")      # it takes the place of the holidays
 
     def test_any_tap_goes_back(self):
         for v in ("time", "weather", "calendar", "holidays", "aqi"): self.assertEqual(self.tap(700, 700, v), "main")
 
     def test_news_taps(self):
         on = dict(config="NEWS=toi; MATCHES=eng.1")
-        for x, y, v in ((400, 200, "time"), (400, 455, "calendar"), (400, 600, "story"), (400, 800, "matches"), (1200, 900, "holidays")): self.assertEqual(self.tap(x, y, **on), v)
+        for x, y, v in ((400, 200, "time"), (400, 455, "calendar"), (400, 600, "matches"), (400, 800, "matches"), (1200, 800, "holidays"), (400, 980, "story"), (1200, 980, "story")): self.assertEqual(self.tap(x, y, **on), v)
         self.assertEqual(self.tap(400, 455), "calendar"); self.assertEqual(self.tap(400, 900, config="NEWS=toi"), "story")
         for x, y in ((400, 200), (400, 700), (1200, 600)): self.assertEqual(self.tap(x, y, "story", **on), "main")
 
@@ -773,6 +770,59 @@ class Touch(ClockTest):
     def test_power_button(self):
         self.ev((0, 1, 116, 1), (90, 1, 116, 0))
         self.assertIn("power button: exit", self.sh('OD=1; START=0; power_loop "$BOX/ev"'))
+
+
+class Frames(ClockTest):        # every section has a frame, and nothing is drawn over one
+    CONFIG = "WEEK_START=mon"
+
+    def clear_of_corners(self, r, f):     # the corners of a frame are round: radius 24, 20 inside its line
+        for dx in (r[0] - f[0], f[0] + f[2] - r[0] - r[2]):
+            for dy in (r[1] - f[1], f[1] + f[3] - r[1] - r[3]):
+                if dx < 24 and dy < 24: self.assertLessEqual((24 - dx) ** 2 + (24 - dy) ** 2, 400, (r, f))
+
+    def check(self, calls):
+        size = lambda c: struct.unpack(">II", open(c.file, "rb").read(24)[16:])
+        frames = []
+        for c in calls:
+            if c.kind == "image" and "/frames/" in c.file: w, h = size(c); frames.append((c.x, c.y, w, h))
+        for i, (x, y, w, h) in enumerate(frames):
+            self.assertTrue(x >= 6 and y >= 6 and x + w <= 1442 and y + h <= 1066, (x, y, w, h))
+            for a, b, c, d in frames[i + 1:]: self.assertTrue(x + w <= a or a + c <= x or y + h <= b or b + d <= y)
+        for c in calls:
+            if c.kind == "image" and "/frames/" in c.file or c.kind == "other": continue
+            if c.kind == "box": x, y, w, h = c.left, c.top, c.width, c.height
+            elif c.kind == "image": x, y = c.x, c.y; w, h = size(c)
+            elif c.text and "-m" in c.args: w = 1448 - c.left - c.right; x, y, h = c.left + w // 2 - 1, c.top + c.px // 5, c.px * 3 // 5; w = 2
+            elif c.text: x, y, h, w = c.left, c.top + c.px // 5, c.px * 3 // 5, int(self.sh(f'textw {"REG" if "Regular" in c.regular else "SEMI"} {c.px} "{c.text}"'))
+            else: continue
+            if (x, y, w, h) == (0, 0, 1448, 1072): continue       # the blank screen
+            inside = [(a, b, e, f) for a, b, e, f in frames if a + 4 <= x and b + 4 <= y and x + w <= a + e - 4 and y + h <= b + f - 4]
+            self.assertTrue(inside, (x, y, w, h, c.args)); self.clear_of_corners((x, y, w, h), inside[0])
+        return len(frames)
+
+    def test_every_combination(self):
+        self.put("mnt/us/extensions/clock/countdown", "2027-03-19")
+        t = epoch("2026-12-31 20:00"); self.put("tmp/tableclock/matches", f"{t - 99999999}|x|y|true|post|1|1|||||||||\n{t}|Brighton|Man Utd|true|pre||||20261231||||1:eng.1|1|2|7\n{t}|Leeds|Everton|true|pre||||20261231||||1:eng.1|1|2|8\n")
+        self.put("tmp/tableclock/news", f"{t}|Times of India|Teenager rescued after 5 days buried under snow, wreckage in north Kashmir|Long summary\n")
+        for fl in (-3, 480):
+            self.weather(FL=fl)
+            for news, matches, mid, hol, n in (("toi", "eng.1", "countdown", "india", 6), ("toi", "off", "countdown", "india", 6), ("off", "eng.1", "countdown", "india", 6), ("off", "off", "countdown", "india", 5),
+                                               ("toi", "eng.1", "countdown", "off", 5), ("toi", "eng.1", "aqi", "india", 5), ("off", "off", "aqi", "off", 3)):
+                with self.subTest(news=news, matches=matches, mid=mid, hol=hol):
+                    self.assertEqual(self.check(self.draw("draw_all", config=f"NEWS={news}; MATCHES={matches}; MIDDLE_CARD={mid}; HOLIDAYS={hol}; AQI_SCALE=off")), n)
+
+    def test_months_of_4_5_and_6_rows(self):
+        for now in ("2027-02-10 10:00", "2027-01-10 10:00", "2027-05-10 10:00"):
+            for news in ("toi", "off"): self.check(self.draw("draw_all", now, f"NEWS={news}; AQI_SCALE=off; HOLIDAYS=india"))
+
+    def test_partial_redraws(self):       # what changes every minute stays inside its frame
+        self.put("tmp/tableclock/news", f"1|BBC|Headline|\n")
+        for what, fr in (("draw_time", (6, 6, 902, 464)), ("draw_news", (6, 892, 1436, 174)), ("redraw_matches", (6, 480, 902, 402))):
+            for c in self.draw(what, config="NEWS=toi; MATCHES=eng.1; HOLIDAYS=india"):
+                if c.kind == "box": self.clear_of_corners((c.left, c.top, c.width, c.height), fr); self.assertTrue(fr[0] + 4 <= c.left and c.left + c.width <= fr[0] + fr[2] - 4 and fr[1] + 4 <= c.top and c.top + c.height <= fr[1] + fr[3] - 4, (what, c.args))
+
+    def test_story(self):
+        self.put("tmp/tableclock.news", "1|BBC|Headline|" + "Word " * 99 + "\n"); self.assertEqual(self.check(self.draw("draw_view story", config="NEWS=toi; HOLIDAYS=india; AQI_SCALE=off")), 3)
 
 
 class WholeScreen(ClockTest):
