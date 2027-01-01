@@ -835,6 +835,7 @@ wraps() { # wraps MED|SEMI|REG PX MAXW LINES TEXT -> at most LINES lines no wide
     n = split(t, w, " "); a = " !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     for (i = 1; i <= n; i++) W[substr(a, i, 1)] = w[i]
     for (i = 128; i < 256; i++) W[sprintf("%c", i)] = (i < 192) ? 0 : 560     # other letters: about this wide
+    W[sprintf("%c", 194)] = 0; W[sprintf("%c", 183)] = 130; W["\001"] = w[1]      # "·", and a space that holds words together
     m = split(ENVIRON["T"], x, " "); k = 1
     for (i = 1; i <= m; i++) {
       if (l[k] != "" && width(l[k] " " x[i]) > max) k++
@@ -843,9 +844,9 @@ wraps() { # wraps MED|SEMI|REG PX MAXW LINES TEXT -> at most LINES lines no wide
     for (i = 1; i <= k; i++) print l[i] }
     function width(s,  i, v) { for (i = 1; i <= length(s); i++) v += W[substr(s, i, 1)]; return v * px / 1000 }'
 }
-para() { # para FONT MED|SEMI|REG PX TOP LEFT MAXW LINES LINE-HEIGHT TEXT [c]: a wrapped text; sets PY1, its end
-  _al=${10:-l}; _r=0; [ $_al = c ] && _r=$(( W - $5 - $6 )); _f=$1; _px=$3; _y=$4; _x=$5; _lh=$8; _ls=$(wraps "$2" "$3" "$6" "$7" "$9")
-  while IFS= read -r _w; do [ -n "$_w" ] && { txt "$_f" "$_px" "$_y" "$_x" $_r $_al "$_w"; _y=$(( _y + _lh )); }; done <<EOF
+para() { # para FONT MED|SEMI|REG PX TOP LEFT MAXW LINES LINE-HEIGHT TEXT: a wrapped text; sets PY1, its end
+  _f=$1; _px=$3; _y=$4; _x=$5; _lh=$8; _ls=$(wraps "$2" "$3" "$6" "$7" "$9")
+  while IFS= read -r _w; do [ -n "$_w" ] && { txt "$_f" "$_px" "$_y" "$_x" 0 l "$_w"; _y=$(( _y + _lh )); }; done <<EOF
 $_ls
 EOF
   PY1=$_y
@@ -870,13 +871,29 @@ draw_news() {
     [ -n "$sum" ] && para "$REG" REG 46 $(( PY1 + 14 )) "$MG" "$nw" $(( (946 - PY1) / 52 )) 52 "$sum"
     txt "$REG" 40 972 "$MG" 0 l "$by"; return
   fi
-  for x in "50 2 54" "46 2 50" "40 3 43"; do                   # px, lines, line height: the largest that fits
-    set -- $x; n=$(wraps MED "$1" "$nw" 9 "$t" | wc -l); [ "$n" -le "$2" ] && break
+  # The source and time follow the headline, lighter, always on the same line as its last word.
+  sp=$(printf '\001'); by=$(echo "  ·  $by" | tr ' ' "$sp"); t0w=$t
+  while :; do
+    for x in "66 2 76" "58 3 60" "50 3 58" "44 4 45"; do       # px, lines, line height: the largest that fits
+      set -- $x; l=$(wraps MED "$1" $(( nw - 12 )) 9 "$t$by"); n=$(echo "$l" | wc -l)
+      [ "$n" -le "$2" ] && [ "$(textw MED "$1" "$(echo "$l" | tail -n 1 | tr "$sp" ' ')")" -le $(( nw - 12 )) ] && break 2
+    done
+    case "$t0w" in *" "*) ;; *) break;; esac
+    t0w=${t0w% *}; t="$t0w…"                                     # too long even then: shorten it
   done
-  [ "$n" -gt "$2" ] && n=$2
-  y=$(( NLINE + 3 + (nh - n * $3 - 42) / 2 ))
-  para "$MED" MED "$1" "$y" "$MG" "$nw" "$2" "$3" "$t" c
-  txt "$REG" 38 $(( PY1 + 4 )) "$MG" $(( W - LW + MG )) c "$by"
+  for x in 50 58 66 74 82 90; do                                 # even lines: the narrowest that needs no more of them
+    m=$(wraps MED "$1" $(( nw * x / 100 )) 9 "$t$by"); [ "$(echo "$m" | wc -l)" -le "$n" ] && { l=$m; break; }
+  done
+  y=$(( NLINE + 3 + (nh - n * $3) / 2 ))
+  echo "$l" | while IFS= read -r x; do
+    case "$x" in
+      *"·$sp"*) a=$(echo "${x%%"·$sp"*}" | tr "$sp" ' '); b=$(echo "·$sp${x#*"·$sp"}" | tr "$sp" ' '); aw=$(textw MED "$1" "$a")
+        lx=$(( MG + (nw - aw - $(textw REG "$1" "$b")) / 2 )); [ $lx -lt "$MG" ] && lx=$MG
+        txt "$MED" "$1" "$y" "$lx" 0 l "$a"; txt "$REG" "$1" "$y" $(( lx + aw )) 0 l "$b";;
+      *) txt "$MED" "$1" "$y" "$MG" $(( W - LW + MG )) c "$x";;
+    esac
+    y=$(( y + $3 ))
+  done
 }
 refresh_news() { refresh 0 0 "$LW" "$nb"; }                     # with the time: one update of the screen
 

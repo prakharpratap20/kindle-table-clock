@@ -661,15 +661,21 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
     def test_a_new_headline_every_minute_in_place_of_the_calendar(self):
         self.feeds(); self.sh("update_news"); seen = []
         for m in range(30, 36):
-            t = self.texts(self.home(f"2026-12-31 06:{m}")); seen += [x for x in t if x in ("B one", "T one", "T two", "B two", "T three")]; self.assertNotIn("M", t)
+            t = self.texts(self.home(f"2026-12-31 06:{m}")); seen += [x.strip() for x in t if x.strip() in ("B one", "T one", "T two", "B two", "T three")]; self.assertNotIn("M", t)
         self.assertEqual(len(seen), 6); self.assertEqual(len(set(seen)), 5); self.assertEqual(seen[0], seen[5])
 
     def test_headline_stays_between_the_lines(self):
-        for n in (1, 6, 9, 14, 30):
-            self.put("tmp/tableclock/news", f"{epoch(self.NOW) - 3600}|Times of India|{'Headline ' * n}|\n")
-            calls = [c for c in self.home() if c.kind == "text"]; i = [k for k, c in enumerate(calls) if "Headline" in c.text]
-            by = calls[i[-1] + 1]; self.assertEqual(by.text, "Times of India  ·  1 h ago")
-            self.assertGreaterEqual(calls[i[0]].top, 511); self.assertLessEqual(by.top + by.px, 696); self.assertGreaterEqual(by.top, calls[i[-1]].top + calls[i[-1]].px)
+        for n in (1, 2, 6, 9, 14, 30, 0):
+            head = " ".join(["Headline"] * n) or "Headline: why they are in a 'seat-uationship'"; n = n or 1       # the last one ends in a long word
+            self.put("tmp/tableclock/news", f"{epoch(self.NOW) - 3600}|Times of India|{head}|\n")
+            calls = [c for c in self.home() if c.kind == "text" and 511 <= c.top < 690 and c.left < 900]
+            self.assertTrue(calls[-1].text.endswith("Times of India  ·  1 h ago"), calls[-1].text)      # whole, at the end
+            self.assertEqual(calls[-1].top, calls[-2].top); self.assertRegex(calls[-2].text, "Headline|ship")   # never on a line of its own
+            self.assertEqual(sum(c.text.count("Headline") for c in calls) == n, n < 30)
+            self.assertGreaterEqual(calls[0].top, 511); self.assertLessEqual(calls[-1].top + calls[-1].px, 696); self.assertGreaterEqual(calls[0].px, 44)
+            for c in calls:
+                w = int(self.sh(f'textw {"REG" if "Regular" in c.regular else "MED"} {c.px} "{c.text}"')); self.assertLessEqual(w, 785)
+                if "-m" not in c.args: self.assertTrue(c.left >= 56 and c.left + w <= 845, (c.left, w))
 
     def test_without_matches_the_summary_is_shown_too(self):
         self.feeds(); self.sh("update_news"); t = " ".join(self.texts(self.home("2026-12-31 06:30", "")) + self.texts(self.home("2026-12-31 06:31", "")) + self.texts(self.home("2026-12-31 06:32", "")))
