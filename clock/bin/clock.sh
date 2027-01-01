@@ -1380,7 +1380,7 @@ view_time() {
 }
 mid() { # mid MED|SEMI|REG PX Y LEFT WIDTH TEXT [l]: capitals centred on Y; smaller if need be; centred in WIDTH, or l = left
   case $1 in MED) _f=$MED;; SEMI) _f=$SEMI;; *) _f=$REG;; esac
-  _p=$(fitpx "$1" "$2" "$5" "$6"); txt "$_f" "$_p" $(( $3 - _p * 516 / 1000 )) "$4" $(( W - $4 - $5 )) "${7:-c}" "$6"
+  _p=$(fitpx "$1" "$2" "$5" "$6"); txt "$_f" "$_p" $(( $3 - _p * 516 / 1000 )) "$4" $(( ${7:+0 *} (W - $4 - $5) )) "${7:-c}" "$6"
 }
 minus() { case "$1" in -*) echo "−${1#-}";; *) echo "$1";; esac; }      # minus NUMBER: with a real minus sign
 view_weather() {
@@ -1486,7 +1486,7 @@ view_aqi() {
       box $(( base - bh )) $(( x + (sw - bw) / 2 )) "$bw" "$bh" BLACK
     fi
     h=$(word $i "$AH")
-    [ $(( (n - i) % 6 )) -eq 0 ] && txt "$REG" 40 990 $(( x - 60 )) $(( W - x - sw - 60 )) c "$( [ $i = "$n" ] && echo Now || hlabel "$h")"
+    [ $(( (n - i) % 6 )) -eq 0 ] && txt "$REG" 40 990 $(( x - 60 )) $(( W - x - sw > 60 ? W - x - sw - 60 : 0 )) c "$( [ $i = "$n" ] && echo Now || hlabel "$h")"
     i=$((i + 1))
   done
   ly=$(( base - lim * ch / mx )); x=$VW_M
