@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw clock/fonts/news.png (a newspaper, beside the headline) and holiday.png (a party popper, beside the date of the next holiday). Needs Pillow."""
+"""Draw clock/fonts/news.png (a newspaper, beside the headline) and holiday.png (a palm tree, beside the next holiday). Needs Pillow."""
 import math, os
 from PIL import Image, ImageDraw
 
@@ -22,17 +22,18 @@ def news(d):
 
 
 def holiday(d):
-    p = lambda *q: [(x * S, y * S) for x, y in q]
-    dot = lambda x, y, q: d.ellipse([(x - q) * S, (y - q) * S, (x + q) * S, (y + q) * S], fill=0)
-    d.polygon(p((3, 45), (15, 16), (32, 33)), fill=0)        # the cone, with two white stripes
-    for a, b in (((9.6, 29), (19.2, 38.4)), ((6.6, 36.4), (12, 41.6))): d.line(p(a, b), fill=255, width=int(2.4 * S))
-    dot(3.6, 44.2, 1.8)
-    for a in (-80, -45, -10):                                # what flies out of it
-        c, s = math.cos(math.radians(a)), math.sin(math.radians(a)); x, y = 25, 23
-        d.line(p((x + 6 * c, y + 6 * s), (x + 15 * c, y + 15 * s)), fill=0, width=int(3.4 * S))
-        for k in (6, 15): dot(x + k * c, y + k * s, 1.7)
-    for x, y in ((20, 4.5), (43.5, 28), (43, 5), (34, 3.5), (44.5, 14)): dot(x, y, 2.4)
+    p = lambda q: [(x * S, y * S) for x, y in q]
+    d.pieslice([4 * S, 35 * S, 44 * S, 57 * S], 180, 360, fill=0)       # the island
+    for i in range(41):                                                  # the trunk, bent, wider at the foot
+        t = i / 40; x, y, w = 27 - 6 * math.sin(t * 1.5), 13 + 24 * t, 1.7 + 1.3 * t
+        d.ellipse([(x - w) * S, (y - w) * S, (x + w) * S, (y + w) * S], fill=0)
+    for a, l, b in ((-160, 20, 9), (-115, 13, 5), (-62, 14, 5), (-20, 19, 9), (165, 16, 13), (15, 15, 13)):      # leaves that hang down: angle, length, drop
+        up, low = [], []
+        for i in range(21):
+            t = i / 20; x = 27 + l * t * math.cos(math.radians(a)); y = 12 + l * t * math.sin(math.radians(a)) + b * t * t
+            h = 2.5 * math.sin(math.pi * (t * .9 + .1)); up.append((x, y - h)); low.append((x, y + h))
+        d.polygon(p(up + low[::-1]), fill=0)
 
 
-icon("news.png", 48, 92, news)
-icon("holiday.png", 48, 60, holiday)
+icon("news.png", 48, 64, news)
+icon("holiday.png", 48, 104, holiday)

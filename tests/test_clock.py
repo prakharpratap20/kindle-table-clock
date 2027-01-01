@@ -887,9 +887,11 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
             self.put("tmp/tableclock/news", f"{epoch(self.NOW)}|Times of India|{t}|x\n"); c = self.draw("draw_news")
             i = next(x for x in c if x.kind == "image"); self.assertTrue(i.file.endswith("news.png"))
             for k in c:
-                if k.kind == "text": self.assertGreaterEqual(k.left, i.x + 92 + 10)
+                if k.kind == "text": self.assertGreaterEqual(k.left, i.x + 64 + 10)
         self.weather(); c = self.draw("draw_cards", config="HOLIDAYS=india"); k = next(x for x in c if x.text == "Tue 26 Jan"); i = next(x for x in c if x.kind == "image" and x.file.endswith("holiday.png"))
-        self.assertEqual(k.left - i.x, 78); self.assertGreaterEqual(i.x, 935); self.assertLess(abs(i.y + 30 - (k.top + k.px * .516)), 4)      # beside the date, on its middle
+        z = next(x for x in c if x.text == "in 26 days")
+        self.assertEqual((k.px, z.px), (74, 64)); self.assertGreaterEqual(i.x, 935); self.assertLess(abs(i.y + 52 - (k.top + k.px * .516 + z.top + z.px * .516) / 2), 5)      # on the middle of both lines
+        for x in (k, z): self.assertGreaterEqual(x.left, i.x + 104 + 20); self.assertGreaterEqual(x.right, 1448 - 1428)
 
     def test_slide_show(self):
         line = lambda n, x="": f"{epoch(self.NOW)}|X|Story {n}|{x}\n"; news = line(1) + line(2, "Word " * 100) + line(3)

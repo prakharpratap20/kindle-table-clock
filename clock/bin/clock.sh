@@ -1037,7 +1037,7 @@ draw_news() {
   IFS='|' read -r e src t sum < "$NEWSSHOWN"
   [ -n "$t" ] || { txt "$MED" 64 $(( NY + 6 + (nh - 64) / 2 )) 0 0 c "News needs Wi-Fi"; return; }
   if [ "$src" = Clock ]; then p=$(fitpx SEMI 86 $(( nw - 12 )) "$t"); txt "$SEMI" "$p" $(( NY + NH / 2 - p * 516 / 1000 )) 0 0 c "$t"; return; fi
-  nl=$(( MG + 118 )); nw=$(( nw - 118 )); img "$DIR/fonts/news.png" $(( MG + 2 )) $(( NY + NH / 2 - 46 ))      # the newspaper (92), the text beside it
+  nl=$(( MG + 86 )); nw=$(( nw - 86 )); img "$DIR/fonts/news.png" $(( MG + 2 )) $(( NY + NH / 2 - 32 ))      # the newspaper (64), the text beside it
   by="$src  ·  $(ago "$e")"
   # The source and time follow the headline, smaller and lighter, always on the same line as its last word.
   sp=$(printf '\001'); by=$(echo "  ·  $by" | tr ' ' "$sp"); t0w=$t
@@ -1074,18 +1074,20 @@ rain_at() { # the hour ("16") from which rain is likely in the next 12 hours; no
   echo "$HH|$HP" | awk -F'|' -v now="$(date +%H)" '{ n = split($1, h, " "); split($2, p, " "); for (i = 1; i <= n && h[i] + 0 != now + 0; i++) ; if (i > n) i = 1
     for (; i <= n; i++) if (p[i] != "-" && p[i] + 0 >= 50) { print h[i]; exit } }'
 }
-card_lines() { # card_lines TOP HEIGHT BIGFONT BIGPX BIGTEXT LINE1 LINE2 [IMAGE]: three lines, centred in the card; the image (60 px) beside the second
+card_lines() { # card_lines TOP HEIGHT BIGFONT BIGPX BIGTEXT LINE1 LINE2 [IMAGE]: three lines, centred in the card; the image (104 px) left of the small ones
   _c=$1; _ch=$2; shift 2; _p=$(fitpx MED "$2" "$KW" "$3")
   _a=74; _b=64; _g=$(( _p * 20 / 100 + 12 ))       # text px of the two small lines; room below the big one for a "y"
   _h=$(( _p * 556 / 1000 + _g + _a * 556 / 1000 + 24 + _b * 556 / 1000 ))   # glyph heights + gaps
   _y=$(( _c + (_ch - _h) / 2 - 4 + _p * 556 / 1000 ))    # the baseline of each line in turn
   txt "$1" "$_p" $(( _y - _p * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$3"
-  _y=$(( _y + _g + _a * 556 / 1000 )); _i=0; [ -n "$6" ] && _i=78; _q=$(fitpx MED $_a $(( KW - _i )) "$4")
-  if [ $_i -gt 0 ]; then
-    _x=$(( KX + (KW - _i - $(textw MED "$_q" "$4")) / 2 )); img "$DIR/fonts/$6.png" $_x $(( _y - _a * 278 / 1000 - 32 )); txt "$MED" "$_q" $(( _y - _q * 794 / 1000 )) $(( _x + _i )) 0 l "$4"
-  elif [ -n "$4" ]; then txt "$MED" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$4"; fi
-  _y=$(( _y + 24 + _b * 556 / 1000 )); _q=$(fitpx REG $_b "$KW" "$5")
-  [ -n "$5" ] && txt "$REG" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$5"
+  _y=$(( _y + _g + _a * 556 / 1000 )); _cl=$KX; _cw=$KW
+  if [ -n "$6" ]; then                             # the small lines in what the image leaves, all of it centred
+    _cw=$(textw MED $_a "$4"); _q=$(textw REG $_b "$5"); [ "$_q" -gt "$_cw" ] && _cw=$_q; [ "$_cw" -gt $(( KW - 130 )) ] && _cw=$(( KW - 130 ))
+    _cl=$(( KX + (KW - 130 - _cw) / 2 )); img "$DIR/fonts/$6.png" $_cl $(( _y + (24 + (_b - _a) * 556 / 1000) / 2 - 52 )); _cl=$(( _cl + 130 ))
+  fi
+  _q=$(fitpx MED $_a "$_cw" "$4"); [ -n "$4" ] && txt "$MED" "$_q" $(( _y - _q * 794 / 1000 )) $_cl $(( W - _cl - _cw )) c "$4"
+  _y=$(( _y + 24 + _b * 556 / 1000 )); _q=$(fitpx REG $_b "$_cw" "$5")
+  [ -n "$5" ] && txt "$REG" "$_q" $(( _y - _q * 794 / 1000 )) $_cl $(( W - _cl - _cw )) c "$5"
 }
 big_temp() { # big_temp PX TOP LEFT: "8.2°" with a small decimal under the degree sign, so it is no wider than "8°"; sets tw
   tt=${TD%.*}; tw=$(textw MED "$1" "${tt}°"); _d=$(( $1 * 2 / 5 ))
