@@ -792,8 +792,10 @@ class Frames(ClockTest):        # every section has a frame, and nothing is draw
             if c.kind == "image" and "/frames/" in c.file or c.kind == "other": continue
             if c.kind == "box": x, y, w, h = c.left, c.top, c.width, c.height
             elif c.kind == "image": x, y = c.x, c.y; w, h = size(c)
-            elif c.text and "-m" in c.args: w = 1448 - c.left - c.right; x, y, h = c.left + w // 2 - 1, c.top + c.px // 5, c.px * 3 // 5; w = 2
-            elif c.text: x, y, h, w = c.left, c.top + c.px // 5, c.px * 3 // 5, int(self.sh(f'textw {"REG" if "Regular" in c.regular else "SEMI"} {c.px} "{c.text}"'))
+            elif c.text:       # FBInk paints a white strip behind the whole line, unless told not to (-O)
+                w = int(self.sh(f'textw {"REG" if "Regular" in c.regular else "SEMI"} {c.px} "$(plain "$T1")"', config=f"T1='{c.text}'")) if "'" not in c.text else 2
+                x = c.left + (1448 - c.left - c.right - w) // 2 if "-m" in c.args else c.left
+                y, h = (c.top + c.px // 5, c.px * 3 // 5) if "-O" in c.args else (c.top, c.px)
             else: continue
             if (x, y, w, h) == (0, 0, 1448, 1072): continue       # the blank screen
             inside = [(a, b, e, f) for a, b, e, f in frames if a + 4 <= x and b + 4 <= y and x + w <= a + e - 4 and y + h <= b + f - 4]

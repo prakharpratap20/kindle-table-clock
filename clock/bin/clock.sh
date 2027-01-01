@@ -65,9 +65,10 @@ log() { echo "$(date +%H:%M:%S) $*"; }
 # ---- Drawing primitives (all draw without refreshing; refresh() shows them) --
 W=1448; H=1072                           # the screen, in landscape
 # txt FONT PX TOP LEFT RIGHT ALIGN(l|c) TEXT [white]
+OVER=""                                    # -O: text without the white strip FBInk paints behind it
 txt() {
   _c=""; [ "$6" = c ] && _c=-m
-  _w=""; [ "$8" = white ] && _w="-C WHITE -O"
+  _w=$OVER; [ "$8" = white ] && _w="-C WHITE -O"
   _s=$7; case "$_s" in -*) _s="−${_s#-}";; esac   # a leading "-" (-5°) would be read as an option
   "$FBINK" -q -b $_c $_w -t regular="$1",px=$2,top=$3,left=$4,right=$5 "$_s"
 }
@@ -928,7 +929,7 @@ big_temp() { # big_temp PX TOP LEFT: "8.2°" with a small decimal under the degr
   txt "$MED" "$_d" $(( $2 + ($1 - _d) * 794 / 1000 )) $(( $3 + $(textw MED "$1" "$tt") )) 0 l ".${TD#*.}"   # same baseline
 }
 draw_cards() {
-  load_weather
+  load_weather; OVER=-O                           # over the frames, not on a white strip that would cut them
   panel 6 "$FR" "$FRW" "$WH"
   [ $C2H -gt 0 ] && panel "$C2" "$FR" "$FRW" "$C2H"
   [ $C3H -gt 0 ] && panel "$C3" "$FR" "$FRW" "$C3H"
@@ -967,6 +968,7 @@ draw_cards() {
       card_lines "$C3" "$C3H" "$MED" 140 "Holidays" "List needs updating" ""
     fi
   fi
+  OVER=""
 }
 
 # ---- Countdown to a chosen day (the middle card, when MIDDLE_CARD=countdown) ---------
