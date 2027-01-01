@@ -507,7 +507,7 @@ news_source() { # news_source NAME -> "URL Title"
     hindu) echo "https://www.thehindu.com/news/national/feeder/default.rss The Hindu";;
     ie) echo "https://indianexpress.com/section/india/feed/ Indian Express";;
     football) echo "https://feeds.bbci.co.uk/sport/football/rss.xml BBC Sport";;
-    cricket) echo "https://www.espncricinfo.com/rss/content/story/feeds/6.xml ESPNcricinfo";;      # team India
+    cricket) echo "https://www.cricinfo.com/rss/content/story/feeds/6.xml ESPNcricinfo";;      # team India
   esac
 }
 parse_news() { # parse_news TITLE, RSS on stdin -> NEWSFILE lines, the first 12 stories

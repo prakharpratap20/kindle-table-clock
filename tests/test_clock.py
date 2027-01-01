@@ -688,7 +688,7 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
         self.assertEqual(self.news()[0][:2], [str(epoch("2026-12-31 06:10")), "BBC"])
 
     def test_four_sources(self):
-        self.stub("curl", 'for u; do :; done; case "$u" in *sport/football*) f=F;; *espncricinfo*/6.xml) f=C;; *timesofindia*) f=T;; *) f=B;; esac; cat "$BOX/four-$f.xml"')
+        self.stub("curl", 'for u; do :; done; case "$u" in *sport/football*) f=F;; *www.cricinfo.com*/6.xml) f=C;; *timesofindia*) f=T;; *) f=B;; esac; cat "$BOX/four-$f.xml"')
         for f in "TBFC": self.put(f"four-{f}.xml", rss(*((f"{f}{i}", f"Thu, 31 Dec 2026 0{5 - i}:00:00 GMT", "Sum") for i in range(5))))
         self.sh("update_news", config='NEWS="toi bbc football cricket"')
         self.assertEqual([x[2] for x in self.news()], [f"{f}{i}" for i in range(3) for f in "TBFC"])        # 12 stories, three of each
