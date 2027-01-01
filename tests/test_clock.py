@@ -882,6 +882,15 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
         self.put("tmp/tableclock/news", bare + "\n"); self.put("tmp/tableclock.news", f"{epoch(self.NOW)}|Clock|A message|Do this.\n")
         self.assertIn("Do this.", self.read()[1]); self.put("tmp/tableclock/news", ""); self.assertIn("Only a headline", self.read("2 1")[1])       # the list stays as it was
         
+    def test_icons_on_the_main_screen(self):
+        for t in ("Short", "A headline that is long enough to need two lines, and a few more words so that it is full"):
+            self.put("tmp/tableclock/news", f"{epoch(self.NOW)}|Times of India|{t}|x\n"); c = self.draw("draw_news")
+            i = next(x for x in c if x.kind == "image"); self.assertTrue(i.file.endswith("news.png"))
+            for k in c:
+                if k.kind == "text": self.assertGreaterEqual(k.left, i.x + 92 + 10)
+        self.weather(); c = self.draw("draw_cards", config="HOLIDAYS=india"); k = next(x for x in c if x.text == "Tue 26 Jan"); i = next(x for x in c if x.kind == "image" and x.file.endswith("holiday.png"))
+        self.assertEqual(k.left - i.x, 78); self.assertGreaterEqual(i.x, 935); self.assertLess(abs(i.y + 30 - (k.top + k.px * .516)), 4)      # beside the date, on its middle
+
     def test_slide_show(self):
         line = lambda n, x="": f"{epoch(self.NOW)}|X|Story {n}|{x}\n"; news = line(1) + line(2, "Word " * 100) + line(3)
         for shown, want in ((3, ["3 1", "1 1", "2 1", "2 2"]), (1, ["1 1", "2 1", "2 2", "3 1"]), (2, ["2 1", "2 2", "3 1", "1 1"])):      # once round, from the one that was tapped

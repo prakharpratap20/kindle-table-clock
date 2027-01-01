@@ -1037,6 +1037,7 @@ draw_news() {
   IFS='|' read -r e src t sum < "$NEWSSHOWN"
   [ -n "$t" ] || { txt "$MED" 64 $(( NY + 6 + (nh - 64) / 2 )) 0 0 c "News needs Wi-Fi"; return; }
   if [ "$src" = Clock ]; then p=$(fitpx SEMI 86 $(( nw - 12 )) "$t"); txt "$SEMI" "$p" $(( NY + NH / 2 - p * 516 / 1000 )) 0 0 c "$t"; return; fi
+  nl=$(( MG + 118 )); nw=$(( nw - 118 )); img "$DIR/fonts/news.png" $(( MG + 2 )) $(( NY + NH / 2 - 46 ))      # the newspaper (92), the text beside it
   by="$src  ·  $(ago "$e")"
   # The source and time follow the headline, smaller and lighter, always on the same line as its last word.
   sp=$(printf '\001'); by=$(echo "  ·  $by" | tr ' ' "$sp"); t0w=$t
@@ -1057,9 +1058,9 @@ draw_news() {
   echo "$l" | while IFS= read -r x; do
     case "$x" in
       *"·$sp"*) a=$(echo "${x%%"·$sp"*}" | tr "$sp" ' '); b=$(echo "·$sp${x#*"·$sp"}" | tr "$sp" ' '); aw=$(textw MED "$1" "$a")
-        lx=$(( MG + (nw - aw - $(textw REG $bp "$b")) / 2 )); [ $lx -lt "$MG" ] && lx=$MG
+        lx=$(( nl + (nw - aw - $(textw REG $bp "$b")) / 2 )); [ $lx -lt $nl ] && lx=$nl
         txt "$MED" "$1" "$y" "$lx" 0 l "$a"; txt "$REG" $bp $(( y + ($1 - bp) * 794 / 1000 )) $(( lx + aw )) 0 l "$b";;
-      *) txt "$MED" "$1" "$y" "$MG" "$MG" c "$x";;
+      *) txt "$MED" "$1" "$y" $nl "$MG" c "$x";;
     esac
     y=$(( y + $3 ))
   done
@@ -1073,14 +1074,16 @@ rain_at() { # the hour ("16") from which rain is likely in the next 12 hours; no
   echo "$HH|$HP" | awk -F'|' -v now="$(date +%H)" '{ n = split($1, h, " "); split($2, p, " "); for (i = 1; i <= n && h[i] + 0 != now + 0; i++) ; if (i > n) i = 1
     for (; i <= n; i++) if (p[i] != "-" && p[i] + 0 >= 50) { print h[i]; exit } }'
 }
-card_lines() { # card_lines TOP HEIGHT BIGFONT BIGPX BIGTEXT LINE1 LINE2: three lines, centred in the card
+card_lines() { # card_lines TOP HEIGHT BIGFONT BIGPX BIGTEXT LINE1 LINE2 [IMAGE]: three lines, centred in the card; the image (60 px) beside the second
   _c=$1; _ch=$2; shift 2; _p=$(fitpx MED "$2" "$KW" "$3")
   _a=74; _b=64; _g=$(( _p * 20 / 100 + 12 ))       # text px of the two small lines; room below the big one for a "y"
   _h=$(( _p * 556 / 1000 + _g + _a * 556 / 1000 + 24 + _b * 556 / 1000 ))   # glyph heights + gaps
   _y=$(( _c + (_ch - _h) / 2 - 4 + _p * 556 / 1000 ))    # the baseline of each line in turn
   txt "$1" "$_p" $(( _y - _p * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$3"
-  _y=$(( _y + _g + _a * 556 / 1000 )); _q=$(fitpx MED $_a "$KW" "$4")
-  [ -n "$4" ] && txt "$MED" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$4"
+  _y=$(( _y + _g + _a * 556 / 1000 )); _i=0; [ -n "$6" ] && _i=78; _q=$(fitpx MED $_a $(( KW - _i )) "$4")
+  if [ $_i -gt 0 ]; then
+    _x=$(( KX + (KW - _i - $(textw MED "$_q" "$4")) / 2 )); img "$DIR/fonts/$6.png" $_x $(( _y - _a * 278 / 1000 - 32 )); txt "$MED" "$_q" $(( _y - _q * 794 / 1000 )) $(( _x + _i )) 0 l "$4"
+  elif [ -n "$4" ]; then txt "$MED" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$4"; fi
   _y=$(( _y + 24 + _b * 556 / 1000 )); _q=$(fitpx REG $_b "$KW" "$5")
   [ -n "$5" ] && txt "$REG" "$_q" $(( _y - _q * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$5"
 }
@@ -1135,7 +1138,7 @@ draw_cards() {
     Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
     if next_holiday; then
       case $HIN in 0) w="Today";; 1) w="Tomorrow";; *) w="in $HIN days";; esac
-      card_lines "$C3" "$C3H" "$MED" 140 "$HNAME" "$HDAY" "$w"
+      card_lines "$C3" "$C3H" "$MED" 140 "$HNAME" "$HDAY" "$w" holiday
     else
       card_lines "$C3" "$C3H" "$MED" 140 "Holidays" "List needs updating" ""
     fi
