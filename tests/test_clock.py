@@ -882,12 +882,7 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
         self.put("tmp/tableclock/news", bare + "\n"); self.put("tmp/tableclock.news", f"{epoch(self.NOW)}|Clock|A message|Do this.\n")
         self.assertIn("Do this.", self.read()[1]); self.put("tmp/tableclock/news", ""); self.assertIn("Only a headline", self.read("2 1")[1])       # the list stays as it was
         
-    def test_icons_on_the_main_screen(self):
-        for t in ("Short", "A headline that is long enough to need two lines, and a few more words so that it is full"):
-            self.put("tmp/tableclock/news", f"{epoch(self.NOW)}|Times of India|{t}|x\n"); c = self.draw("draw_news")
-            i = next(x for x in c if x.kind == "image"); self.assertTrue(i.file.endswith("news.png"))
-            for k in c:
-                if k.kind == "text": self.assertGreaterEqual(k.left, i.x + 64 + 10)
+    def test_holiday_icon(self):
         self.weather(); c = self.draw("draw_cards", config="HOLIDAYS=india"); k = next(x for x in c if x.text == "Tue 26 Jan"); i = next(x for x in c if x.kind == "image" and x.file.endswith("holiday.png"))
         z = next(x for x in c if x.text == "in 26 days")
         self.assertEqual((k.px, z.px), (74, 64)); self.assertGreaterEqual(i.x, 935); self.assertLess(abs(i.y + 52 - (k.top + k.px * .516 + z.top + z.px * .516) / 2), 5)      # on the middle of both lines

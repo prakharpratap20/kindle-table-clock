@@ -1037,7 +1037,6 @@ draw_news() {
   IFS='|' read -r e src t sum < "$NEWSSHOWN"
   [ -n "$t" ] || { txt "$MED" 64 $(( NY + 6 + (nh - 64) / 2 )) 0 0 c "News needs Wi-Fi"; return; }
   if [ "$src" = Clock ]; then p=$(fitpx SEMI 86 $(( nw - 12 )) "$t"); txt "$SEMI" "$p" $(( NY + NH / 2 - p * 516 / 1000 )) 0 0 c "$t"; return; fi
-  nl=$(( MG + 86 )); nw=$(( nw - 86 )); img "$DIR/fonts/news.png" $(( MG + 2 )) $(( NY + NH / 2 - 32 ))      # the newspaper (64), the text beside it
   by="$src  ·  $(ago "$e")"
   # The source and time follow the headline, smaller and lighter, always on the same line as its last word.
   sp=$(printf '\001'); by=$(echo "  ·  $by" | tr ' ' "$sp"); t0w=$t
@@ -1058,9 +1057,9 @@ draw_news() {
   echo "$l" | while IFS= read -r x; do
     case "$x" in
       *"·$sp"*) a=$(echo "${x%%"·$sp"*}" | tr "$sp" ' '); b=$(echo "·$sp${x#*"·$sp"}" | tr "$sp" ' '); aw=$(textw MED "$1" "$a")
-        lx=$(( nl + (nw - aw - $(textw REG $bp "$b")) / 2 )); [ $lx -lt $nl ] && lx=$nl
+        lx=$(( MG + (nw - aw - $(textw REG $bp "$b")) / 2 )); [ $lx -lt "$MG" ] && lx=$MG
         txt "$MED" "$1" "$y" "$lx" 0 l "$a"; txt "$REG" $bp $(( y + ($1 - bp) * 794 / 1000 )) $(( lx + aw )) 0 l "$b";;
-      *) txt "$MED" "$1" "$y" $nl "$MG" c "$x";;
+      *) txt "$MED" "$1" "$y" "$MG" "$MG" c "$x";;
     esac
     y=$(( y + $3 ))
   done

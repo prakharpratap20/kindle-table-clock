@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw clock/fonts/news.png (a newspaper, beside the headline) and holiday.png (a palm tree, beside the next holiday). Needs Pillow."""
+"""Draw clock/fonts/holiday.png (a palm tree, beside the next holiday). Needs Pillow."""
 import math, os
 from PIL import Image, ImageDraw
 
@@ -10,15 +10,6 @@ OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 def icon(name, size, px, draw):       # drawn in size units, saved at px
     im = Image.new("L", (size * S, size * S), 255); draw(ImageDraw.Draw(im))
     im.resize((px, px), Image.LANCZOS).save(os.path.join(OUT, name))
-
-
-def news(d):
-    r = lambda x0, y0, x1, y1, q, c=0: d.rounded_rectangle([x0 * S, y0 * S, x1 * S - 1, y1 * S - 1], q * S, fill=c)
-    r(30, 13, 46, 43, 5); r(34, 17, 42, 39, 2, 255)          # the page behind
-    r(1, 5, 37, 43, 5); r(5, 9, 33, 39, 2, 255)              # the front page
-    r(9, 13, 29, 18, 1)                                      # its title, picture and text
-    r(9, 22, 18, 35, 1)
-    for y in (22, 27, 32): r(21, y, 29, y + 3, 1)
 
 
 def holiday(d):
@@ -35,5 +26,4 @@ def holiday(d):
         d.polygon(p(up + low[::-1]), fill=0)
 
 
-icon("news.png", 48, 64, news)
 icon("holiday.png", 48, 104, holiday)
