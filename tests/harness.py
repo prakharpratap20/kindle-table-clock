@@ -183,7 +183,10 @@ class ClockTest(unittest.TestCase):
         self.put("calls", "")
         self.sh(f"layout; {what}", now, config)
         self.assertEqual(self.err, "")
-        return [Call(l.split("\037")[:-1]) for l in self.get("calls").splitlines()]
+        calls = [Call(l.split("\037")[:-1]) for l in self.get("calls").splitlines()]
+        for c in calls:         # FBInk counts a negative top from the bottom of the screen: the text would be missing
+            if c.kind == "text": self.assertGreaterEqual(c.top, 0, c.args)
+        return calls
 
     def texts(self, calls): return [c.text for c in calls if c.kind == "text"]
     def images(self, calls): return [os.path.relpath(c.file, self.dir + "/fonts") for c in calls if c.kind == "image"]

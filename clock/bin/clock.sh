@@ -929,6 +929,15 @@ big_temp() { # big_temp PX TOP LEFT: "8.2°" with a small decimal under the degr
   txt "$MED" "$1" "$2" "$3" 0 l "${tt}°"
   txt "$MED" "$_d" $(( $2 + ($1 - _d) * 794 / 1000 )) $(( $3 + $(textw MED "$1" "$tt") )) 0 l ".${TD#*.}"   # same baseline
 }
+draw_temp() { # draw_temp BASELINE LEFT: the same at 244 px, from the images in fonts/temp
+  _t=${TD%.*}; _x=$2
+  while [ -n "$_t" ]; do
+    _d=${_t%"${_t#?}"}; _t=${_t#?}; _n=$_d; [ "$_d" = - ] && _n=minus
+    img "$DIR/fonts/temp/$_n.png" "$_x" $(( $1 - 143 )); _x=$(( _x + $(textw MED 244 "$_d") ))
+  done
+  img "$DIR/fonts/temp/degree.png" "$_x" $(( $1 - 143 ))
+  txt "$MED" 97 $(( $1 - 77 )) "$_x" 0 l ".${TD#*.}"
+}
 draw_cards() {
   load_weather; OVER=-O                           # over the frames, not on a white strip that would cut them
   panel 6 "$FR" "$FRW" "$WH"
@@ -937,9 +946,10 @@ draw_cards() {
   # weather: symbol and temperature, then low - high and humidity
   if [ -n "$T" ]; then
     y=$(( 6 + (WH - 226) / 2 )); ic=$(icon "$C"); iw=0; [ -n "$ic" ] && iw=176        # the symbol (150) and the gap after it
-    p=$(fitpx MED 244 $(( KW - iw )) "${TD%.*}°"); x=$(( KX + (KW - iw - $(textw MED "$p" "${TD%.*}°")) / 2 ))
+    p=$(fitpx MED 244 $(( KW - iw )) "${TD%.*}°"); [ "$p" -lt 244 ] && [ "$p" -gt 210 ] && p=210     # as text it must start below the top edge
+    x=$(( KX + (KW - iw - $(textw MED "$p" "${TD%.*}°")) / 2 ))
     [ -n "$ic" ] && img "$DIR/fonts/weather/$ic.png" "$x" $(( y - 7 ))
-    big_temp "$p" $(( y + 136 - p * 794 / 1000 )) $(( x + iw ))
+    if [ "$p" = 244 ]; then draw_temp $(( y + 136 )) $(( x + iw )); else big_temp "$p" $(( y + 136 - p * 794 / 1000 )) $(( x + iw )); fi
     if [ -n "$STALE" ]; then t="Updated $STALE"; p=$(fitpx MED 80 "$KW" "$t"); txt "$MED" "$p" $(( y + 226 - p * 794 / 1000 )) "$KX" $(( W - KX - KW )) c "$t"
     else
       p=80      # low, a dash (36 and 2 x 20), high, a gap (50), the drop (34 and 14), humidity
@@ -950,7 +960,7 @@ draw_cards() {
       txt "$MED" $p $t $(( x + 48 )) 0 l "${HU}%"
     fi
   else
-    card_lines 6 "$WH" "$MED" 180 "--°" "Weather needs Wi-Fi" ""
+    card_lines 6 "$WH" "$MED" 140 "--°" "Weather needs Wi-Fi" ""
   fi
   # air quality, or a countdown to a chosen day
   if [ "$MIDDLE_CARD" = countdown ]; then

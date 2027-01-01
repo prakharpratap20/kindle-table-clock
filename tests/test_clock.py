@@ -490,25 +490,35 @@ class Weather(ClockTest):
             self.assertEqual(self.sh(times + "; ID=0; icon 0; ID=1; icon 0"), "clear-night\nclear-day")
         self.put("forecast.json", forecast(day=0)); self.sh("update_weather"); self.assertEqual(self.saved()["ID"], "0")
 
+    def temperature(self, calls):       # ["8°", ".2"], from images or text
+        d = [os.path.basename(c.file)[:-4] for c in calls if c.kind == "image" and "/temp/" in c.file]
+        whole = "".join({"degree": "°", "minus": "−"}.get(x, x) for x in d); t = [x for x in self.texts(calls) if x.startswith(".") or x.endswith("°") and not whole]
+        return [whole] + t[:1] if whole else t[:2]
+
     def width(self, c): return int(self.sh(f'textw MED {c.px} "{c.text.replace("−", "-")}"'))
 
     def test_card(self):
         self.weather(); calls = self.draw("draw_cards", now="2026-12-31 10:00"); t = self.texts(calls)
-        for s in ("8°", ".2", "6°", "20°", "77%"): self.assertIn(s, t)
+        self.assertEqual(self.temperature(calls), ["8°", ".2"])
+        for s in ("6°", "20°", "77%"): self.assertIn(s, t)
         ic, drop = [c for c in calls if c.kind == "image" and ("/weather/" in c.file or "drop" in c.file)]
         self.assertTrue(ic.file.endswith("clear-day.png")); self.assertTrue(os.path.exists(drop.file))
 
     def test_card_is_centred_and_nothing_touches(self):
         for w in (dict(T=8, TD="8.2"), dict(T=34, TD="34.5", LO=27, HI=41, HU=100), dict(T=-10, TD="-10.4", LO=-12, HI=-10, HU=100), dict(C=42)):
-            self.weather(**w); calls = self.draw("draw_cards")
+            self.weather(**w); calls = self.draw("draw_cards", config="NEWS=toi; MIDDLE_CARD=countdown; HOLIDAYS=india")      # three cards: the lowest height
             by = lambda k: [c for c in calls if k(c)]
-            big, dec = by(lambda c: c.kind == "text" and c.px > 180)[0], by(lambda c: c.kind == "text" and c.text.startswith("."))[0]
-            ic = by(lambda c: c.kind == "image" and "/weather/" in c.file); right = max(big.left + self.width(big), dec.left + self.width(dec))
-            left = ic[0].x if ic else big.left
-            if ic: self.assertLessEqual(ic[0].x + 150, big.left)
+            dec = by(lambda c: c.kind == "text" and c.text.startswith("."))[0]; digits = by(lambda c: c.kind == "image" and "/temp/" in c.file)
+            png = lambda c: struct.unpack(">II", open(c.file, "rb").read(24)[16:])[0]
+            for a, b in zip(digits, digits[1:]): self.assertAlmostEqual(a.x + png(a), b.x, delta=1)       # side by side, as wide as textw says
+            if digits: l, r, top = digits[0].x, digits[-1].x + png(digits[-1]), digits[0].y
+            else: big = by(lambda c: c.kind == "text" and c.px > 180)[0]; l, r, top = big.left, big.left + self.width(big), big.top
+            ic = by(lambda c: c.kind == "image" and "/weather/" in c.file); right = max(r, dec.left + self.width(dec))
+            left = ic[0].x if ic else l
+            if ic: self.assertLessEqual(ic[0].x + 150, l)
             self.assertGreaterEqual(left, 935); self.assertLessEqual(right, 1424 + 4); self.assertAlmostEqual((left + right) / 2, 1180, delta=6)
             dash, = by(lambda c: c.kind == "box" and c.width == 36); drop, = by(lambda c: c.kind == "image" and "drop" in c.file)
-            lo, hi, hu = by(lambda c: c.kind == "text" and 40 <= c.px <= 80 and c.top > big.top + 60 and c is not dec)[:3]; self.assertTrue(hu.text.endswith("%"))
+            lo, hi, hu = by(lambda c: c.kind == "text" and 40 <= c.px <= 80 and c.top > top + 60 and c is not dec)[:3]; self.assertTrue(hu.text.endswith("%"))
             self.assertGreaterEqual(lo.left, 935); self.assertLess(lo.left + self.width(lo), dash.left); self.assertLess(dash.left + 36, hi.left)
             self.assertLess(hi.left + self.width(hi), drop.x); self.assertLess(drop.x + 34, hu.left); self.assertLessEqual(hu.left + self.width(hu), 1424)
             self.assertAlmostEqual((lo.left + hu.left + self.width(hu)) / 2, 1180, delta=3)
@@ -517,7 +527,7 @@ class Weather(ClockTest):
         for t, whole, dec in ((8.2, "8°", ".2"), (8.96, "9°", ".0"), (24.6, "24°", ".6"), (7, "7°", ".0"), (-0.4, "−0°", ".4"), (-10.4, "−10°", ".4"), (-0.01, "0°", ".0")):
             self.put("forecast.json", forecast(t=t)); self.sh("update_weather")
             for what in ("draw_cards", "draw_view weather"):
-                self.assertEqual(self.texts([c for c in self.draw(what) if c.kind == "text" and c.text in (whole, dec)])[:2], [whole, dec], (t, what))
+                self.assertEqual(self.temperature(self.draw(what)), [whole, dec], (t, what))
 
     def test_below_zero_is_drawn(self):         # text starting with "-" would be an fbink option
         self.weather(T=-10, LO=-12, HI=-3)
