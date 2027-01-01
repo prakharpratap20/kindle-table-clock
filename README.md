@@ -177,16 +177,17 @@ KUAL → Table Clock → **Start clock automatically at boot: OFF**, then delete
 
 ## News (optional)
 
-Set `NEWS="toi bbc"` in `config.sh` (the sources are listed there) to show a headline under
-the date, in place of the calendar, and another one every minute. Tap it for its summary, and
-tap the date for the calendar. The news is fetched every 30 minutes, straight from the
+Set `NEWS="toi bbc"` in `config.sh` (the sources are listed there) to show a headline
+across the bottom, and another one every minute. Add `football` and `cricket` (the Indian team)
+for sports news. Tap a headline for its summary, and tap the date for the calendar. The news is fetched every 30 minutes, straight from the
 sources' public RSS feeds (over HTTPS, so the Kindle's `curl` must support it).
 
 ## Football matches (optional)
 
 Set `MATCHES=eng.1` (Premier League; other leagues are listed in `config.sh`) to show the
 league's next two matches in the Kindle's time zone, from ESPN's public feed. The
-calendar then shows only this week; tap it for the whole month. During a match the score is checked every minute and shown with a LIVE
+calendar then shows only this week; tap it for the whole month. In the last hour before a
+match a label counts down the minutes. During a match the score is checked every minute and shown with a LIVE
 badge, the minute and each team's latest scorer (possession at 0-0); with more
 than two at once, the ones shown change every minute. The result stays for about
 4 hours (6 hours after the start), but gives way as soon as another match is on. It takes one of
@@ -195,10 +196,10 @@ the two places; several results take turns every minute.
 Several leagues work too, most important first: with `MATCHES="uefa.champions eng.1"`,
 Champions League matches come first when both are on, or start, at the same time.
 
-Tap a league's logo for its next five matches and the table. Tap a match for its page: the
-teams' season and last meetings before it, then the scorers and statistics, updated every minute.
+Tap a match for its page: the teams' season and last meetings before it, then the scorers and
+statistics, updated every minute. "League table" there opens the table and the league's next five matches.
 
-To show the league's logo beside the matches, run
+To show the league's symbol beside the time of a match, run
 `tools/make_league_logo.py logo.png eng.1` on a PNG with a transparent background and
 publish (see below). Logos are trademarks, so none are included; yours stays in
 `device/logos/`, outside git. `tools/make_team_logos.py eng.1` does the same for the crests

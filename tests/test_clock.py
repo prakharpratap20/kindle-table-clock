@@ -280,12 +280,12 @@ class Matches(ClockTest):
         self.assertEqual({c for x in shown("abc", "AB") for c in x.split()}, set("abc"))
 
     def test_crests(self):
-        fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos/teams/62")
+        fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos/teams/92")
         for n in os.listdir(src): os.symlink(os.path.join(src, n), os.path.join(fonts, n))
         t = epoch("2026-12-31 20:00"); crests = lambda c: [x for x in c if x.kind == "image" and "/teams/" in x.file]
         for who in (("A", "B"), ("Nottm Forest", "Bournemouth")):
             self.put(self.FILE, f"{t}|{who[0]}|{who[1]}|true|pre||||20261231||||1:eng.1|11|22\n")
-            for what, font, lo, hi, d, z in (("draw_all", "SEMI", 24, 890, "teams/62", 62), ("draw_view matches", "MED", 620, 1302, "teams", 52)):
+            for what, font, lo, hi, d, z in (("draw_all", "SEMI", 24, 890, "teams/92", 92), ("draw_view matches", "MED", 620, 1302, "teams", 52)):
                 f = lambda n: f"tmp/tableclock/fonts/logos/{d}/{n}.png"
                 for n in ("11", "22"):
                     if os.path.exists(self.p(f(n))): os.remove(self.p(f(n)))
@@ -376,32 +376,58 @@ class Matches(ClockTest):
         self.assertIn("This match is over", self.texts(self.draw("draw_view match:78")))
         for now, want in (("2026-12-31 05:19", "no"), ("2026-12-31 05:20", "yes"), ("2026-12-31 08:21", "no")): self.assertEqual(self.sh("match_on 77 && echo yes || echo no", now), want)
 
-    def test_tap_on_a_logo(self):
-        fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos")
-        for n in os.listdir(src): os.symlink(os.path.join(src, n), os.path.join(fonts, n))
-        for n in ("eng.1", "uefa.champions"):
-            for v in ("", "-small"): self.put(f"tmp/tableclock/fonts/logos/{n}{v}.png", "")
+    def test_taps_on_matches(self):
         t = epoch("2026-12-31 20:00"); row = lambda h, l: f"{t}|{h}|X|true|pre||||20261231||||{l}\n"
-        tap = "draw_all; section_at 130 760; section_at 130 950; section_at 500 760; section_at 130 600"
-        self.put(self.FILE, row("A", "1:uefa.champions") + row("B", "2:eng.1"))
-        self.assertEqual(self.sh("layout; " + tap, config=self.TWO), "league:uefa.champions\nleague:eng.1\nmatches\ncalendar")
-        self.put(self.FILE, "".join(row(h, f"2:eng.1|11|22|{k}") for h, k in (("A", 71), ("B", 72))))
-        self.assertEqual(self.sh("layout; draw_all; section_at 500 760; section_at 500 950", config=self.TWO), "match:71\nmatch:72")
-        self.put(self.FILE, row("A", "2:eng.1") + row("B", "2:eng.1"))
-        self.assertEqual(self.sh("layout; " + tap, config=self.TWO), "league:eng.1\nleague:eng.1\nmatches\ncalendar")
+        tap = "layout; draw_all; section_at 130 760; section_at 500 950; section_at 130 600"
+        for lines, want in ((row("A", "2:eng.1|11|22|71") + row("B", "1:uefa.champions|11|22|72"), "match:71\nmatch:72\ncalendar"), (row("A", "2:eng.1|11|22|71"), "match:71\nmatch:71\ncalendar"),
+                            (row("A", "2:eng.1") + row("B", "2:eng.1"), "matches\nmatches\ncalendar"), ("", "matches\nmatches\ncalendar")):
+            self.put(self.FILE, lines); self.assertEqual(self.sh(tap, config=self.TWO), want)
+
+    def test_button_to_the_table(self):
+        self.live_page(summary(events=[(11, "goal", f"Player Number {i}", f"{i}'") for i in range(8)]))
+        for page in (self.draw("draw_view match:77"), self.live_page(summary("pre"))):
+            b, = [c for c in page if c.text == "League table"]; self.assertEqual(b.top, 1010)
+            for c in page:
+                if c.kind == "text" and c.top < 1000: self.assertLessEqual(c.top + c.px, 1012, c.args)       # nothing over the button
+        for x, y, v in ((200, 1030, "league:eng.1"), (200, 900, "main"), (900, 1030, "main")):
+            self.put("tmp/tableclock.viewcur", "match:77"); self.sh(f'POWERDEV=x; START=0; on_tap {y} {1447 - x}'); self.assertEqual(self.get("tmp/tableclock.view").strip(), v)
+
+    def test_countdown_in_the_last_hour(self):
+        t = epoch("2026-12-31 20:00"); row = lambda e, h, ok="true": f"{e}|{h}|X|{ok}|pre||||20261231||||1:eng.1|11|22|7\n"
+        self.put(self.FILE, row(t, "A") + row(t + 1800, "B"))
+        at = lambda d: self.sh(f"FAKE_NOW=$(({t} - {d})); next_matches 2").splitlines()
+        for d, a, b in ((3601, "", ""), (3600, "60", ""), (3541, "60", ""), (3540, "59", ""), (1800, "30", "60"), (61, "2", "32"), (60, "1", "31"), (1, "1", "31")):
+            self.assertEqual([l.split("|")[1:10] for l in at(d)], [["Today", "8:00 PM", a, "", "", "eng.1", "11", "22", "7"], ["Today", "8:30 PM", b, "", "", "eng.1", "11", "22", "7"]], d)
+        self.assertEqual(at(0)[0].split("|")[1:4], ["Now", "started 8:00 PM", ""])
+        self.put(self.FILE, row(t, "A", "false")); self.assertEqual(at(600)[0].split("|")[1:4], ["Today", "time to be confirmed", ""])
+        self.put(self.FILE, row(t, "Wolverhampton") + row(t + 1800, "B")); self.put("tmp/tableclock/matches_ok", str(t))
+        for now, want in (("2026-12-31 19:00", ["60"]), ("2026-12-31 19:30", ["30", "60"]), ("2026-12-31 19:59", ["1", "31"]), ("2026-12-31 18:59", []), ("2026-12-31 20:00", ["30"])):
+            for news in ("toi", "off"):
+                c = self.draw("draw_matches", now, f"MATCHES=eng.1; NEWS={news}"); soon = [x for x in c if x.kind == "image" and "/soon/" in x.file]
+                self.assertEqual([os.path.basename(x.file)[:-4] for x in soon], want, now)
+                for x in soon:
+                    w, h = struct.unpack(">II", open(x.file, "rb").read(24)[16:]); k = [y for y in c if y.text and y.text.endswith(" PM") and abs(y.top - x.y) < 20][0]
+                    self.assertLess(k.left + int(self.sh(f'textw REG {k.px} "{k.text}"')), x.x); self.assertLessEqual(x.x + w, 892)
+                    self.assertLessEqual(x.y + h, 878 if news == "toi" else 1062); self.assertNotIn("Today", k.text)
+
+    def test_every_minute_has_a_label(self):
+        for n in range(1, 61):
+            with open(f"{CLOCK}/fonts/soon/{n}.png", "rb") as f: w, h = struct.unpack(">II", f.read(24)[16:])
+            self.assertEqual(h, 58)
+            if n % 7 == 1: self.assertAlmostEqual(w, 36 + int(self.sh(f'textw SEMI 60 "Starts in {n} min"')), delta=3)
 
     def test_logos_of_two_leagues(self):
         fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos")
         for n in os.listdir(src): os.symlink(os.path.join(src, n), os.path.join(fonts, n))
         for n in ("eng.1", "uefa.champions"):
-            for v in ("", "-small", "-mini"): self.put(f"tmp/tableclock/fonts/logos/{n}{v}.png", "")
+            for v in ("", "-mini"): self.put(f"tmp/tableclock/fonts/logos/{n}{v}.png", "")
         t = epoch("2026-12-31 20:00"); row = lambda h, l: f"{t}|{h}|X|true|pre||||20261231||||{l}\n"
         logos = lambda c: [os.path.basename(x.file) for x in c if x.kind == "image" and "/logos/" in x.file]
         self.put(self.FILE, row("A", "1:uefa.champions") + row("B", "2:eng.1"))
-        self.assertEqual(logos(self.draw(config=self.TWO)), ["uefa.champions-small.png", "eng.1-small.png"])
+        self.assertEqual(logos(self.draw(config=self.TWO)), ["uefa.champions-mini.png", "eng.1-mini.png"])
         self.assertEqual(logos(self.draw("draw_view matches", config=self.TWO)), ["uefa.champions-mini.png", "eng.1-mini.png"])
         self.put(self.FILE, row("A", "1:uefa.champions") + row("B", "1:uefa.champions"))
-        self.assertEqual(logos(self.draw(config=self.TWO)), ["uefa.champions.png"])
+        self.assertEqual(logos(self.draw(config=self.TWO)), ["uefa.champions-mini.png"] * 2)
 
     def test_postponed_is_dropped(self):
         self.put("day.json", scoreboard((*self.PLAYING[:3], "post", True, 0, 0, "0'", "STATUS_POSTPONED")))
@@ -414,10 +440,12 @@ class Matches(ClockTest):
         fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos")
         for n in os.listdir(src):
             if n != "logos": os.symlink(os.path.join(src, n), os.path.join(fonts, n))
-        self.put("tmp/tableclock/fonts/logos/eng.1.png", "")
-        c = self.draw(); l, = logos(c); m, = [x for x in c if x.text == "Nottm Forest v Crystal Palace"]
-        self.assertEqual((l.x, l.y), (24, 743)); self.assertGreaterEqual(m.left, l.x + 175)
-        self.assertLess(m.px, 80)                                 # shrunk to fit beside the logo
+        self.put("tmp/tableclock/fonts/logos/eng.1-mini.png", "")
+        for news in ("toi", "off"):
+            c = self.draw(config=f"MATCHES=eng.1; NEWS={news}"); l = logos(c); self.assertEqual(len(l), 2)
+            for x in l:                 # left of the day and time, inside the frame
+                k = [y for y in c if y.text and "  ·  " in y.text and y.kind == "text" and abs(y.top - x.y) < 20][0]
+                self.assertGreaterEqual(x.x, 24); self.assertLessEqual(x.x + 70, k.left); self.assertLessEqual(x.y + 70, 878 if news == "toi" else 1062)
         self.assertEqual(logos(self.draw(config="MATCHES=esp.1")), [])   # another league
 
     def test_nothing_to_show(self):
@@ -658,6 +686,13 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
         self.assertEqual([x[2] for x in self.news()], ["B one", "T one", "T two", "B two", "T three"])      # "B old" is over 2 days old
         self.assertEqual(self.news()[1][:2], [str(epoch("2026-12-31 05:30")), "Times of India"])
         self.assertEqual(self.news()[0][:2], [str(epoch("2026-12-31 06:10")), "BBC"])
+
+    def test_four_sources(self):
+        self.stub("curl", 'for u; do :; done; case "$u" in *sport/football*) f=F;; *espncricinfo*/6.xml) f=C;; *timesofindia*) f=T;; *) f=B;; esac; cat "$BOX/four-$f.xml"')
+        for f in "TBFC": self.put(f"four-{f}.xml", rss(*((f"{f}{i}", f"Thu, 31 Dec 2026 0{5 - i}:00:00 GMT", "Sum") for i in range(5))))
+        self.sh("update_news", config='NEWS="toi bbc football cricket"')
+        self.assertEqual([x[2] for x in self.news()], [f"{f}{i}" for i in range(3) for f in "TBFC"])        # 12 stories, three of each
+        self.assertEqual([x[1] for x in self.news()[:4]], ["Times of India", "BBC", "BBC Sport", "ESPNcricinfo"])
 
     def test_text_is_cleaned(self):
         for raw, want in (("A &amp; B", "A & B"), ("It\u2019s \u201cfine\u201d \u2013 ok", "It's \"fine\" - ok"), ("a|b\\c", "a b c"), ("<b>Bold</b>  x", "Bold x"),

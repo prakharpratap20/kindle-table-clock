@@ -50,7 +50,6 @@ MATCHES_OK=$DIR/matches_ok                 # when they were last fetched
 MDRAWN=$DIR/matches_drawn
 TABLES=$DIR/table                          # + -LEAGUE: standings, "place|team id|name|played|goal difference|points|what the place means"
 RESULTS=21600                              # results stay until 6 h after kick-off: about 4 h after the end
-ICONS=/tmp/tableclock.icons                # the leagues whose logo is on the screen: "of the upper match|of the lower match"
 SHOWN=/tmp/tableclock.matches              # the ids of the matches on the screen, the same way
 MPAGE=$DIR/match                           # + -ID: what the page of a match shows (see parse_match)
 NEWSFILE=$DIR/news                         # the stories, best first: "epoch|source|headline|summary"; + -SOURCE: those of one source
@@ -102,9 +101,9 @@ layout() {
   _y=$(date +%Y); _m=$(num "$(date +%m)")
   ROWS=$(( ($(slot1 "$_y" "$_m") + $(mdays "$_y" "$_m") + 6) / 7 ))
   if [ "$MATCHES" != off ]; then                  # two matches; above them only this week, at the 4-row size
-    LOGOS=$DIR/fonts/logos; LOGOW=175; LOGOH=280; LIVEW=108; CREST=62   # logos are optional, left of the matches
+    LOGOS=$DIR/fonts/logos; LIVEW=108; CREST=92     # logos and crests are optional
     ROWS=4; CNPX=84; TODAY=104; CRH=104; CDPX=54; CDOW=486; CROW=556; CPH=212
-    if [ "$NEWS" != off ]; then MP=480; MPH=402; MY=499; MRH=190; else MP=700; MPH=366; MY=711; MRH=172; fi
+    if [ "$NEWS" != off ]; then MP=480; MPH=402; else MP=700; MPH=366; fi
   elif [ "$NEWS" != off ]; then CDPX=46; CDOW=486; CROW=540; CSET=small
     case $ROWS in 4) CRH=82; CNPX=58; TODAY=72;; 5) CRH=66; CNPX=46; TODAY=58;; *) CRH=55; CNPX=38; TODAY=48;; esac
   else CDPX=54; CDOW=486; CROW=560
@@ -463,6 +462,7 @@ local_time() { # local_time EPOCH -> "YYYY M D HHMM" in the clock's time zone
 # league are being played than fit, the ones shown move on every minute.
 # A result gives way as soon as a match is on, and takes one line only: several take turns every minute.
 # With a league known, its name is the 7th field, then come the ids of the two teams and the match.
+# A 4th field is the minutes left, in the last hour before the start.
 # next_matches N LEAGUE|MATCH-ID: only of that league, or only that match.
 next_matches() {
   now=$(date +%s); tj=$(jdn "$(date +%Y)" "$(num "$(date +%m)")" "$(num "$(date +%d)")")
@@ -491,7 +491,10 @@ next_matches() {
       *) w="$(echo "Sun Mon Tue Wed Thu Fri Sat" | cut -d' ' -f$(( $(dow "$1" "$2" "$3") + 1 ))) $3 $(echo "$MONS" | cut -d' ' -f"$2")";; esac
     [ "$st" = post ] && { echo "$h $hs - $as $a|$w|Full time$tail"; continue; }
     t=$(hm "$4"); [ "$ok" = false ] && t="time to be confirmed"
-    [ "$e" -le "$now" ] && { w=Now; t="started $t"; }
+    if [ "$e" -le "$now" ]; then w=Now; t="started $t"
+    elif [ "$ok" != false ] && [ $(( e - now )) -le 3600 ]; then       # the last hour: with the minutes left
+      echo "$h v $a|$w|$t|$(( (e - now + 59) / 60 ))${lg:+|||$lg}"; continue
+    fi
     echo "$h v $a|$w|$t$tail"
   done
 }
@@ -503,6 +506,8 @@ news_source() { # news_source NAME -> "URL Title"
     bbcworld) echo "https://feeds.bbci.co.uk/news/world/rss.xml BBC";;
     hindu) echo "https://www.thehindu.com/news/national/feeder/default.rss The Hindu";;
     ie) echo "https://indianexpress.com/section/india/feed/ Indian Express";;
+    football) echo "https://feeds.bbci.co.uk/sport/football/rss.xml BBC Sport";;
+    cricket) echo "https://www.espncricinfo.com/rss/content/story/feeds/6.xml ESPNcricinfo";;      # team India
   esac
 }
 parse_news() { # parse_news TITLE, RSS on stdin -> NEWSFILE lines, the first 12 stories
@@ -538,7 +543,7 @@ merge_news() { # the sources take turns; not older than 2 days; first a story wi
     $1 + 172800 > now && !seen[$3]++ { a[f, ++c[f]] = $0; s[f, c[f]] = ($4 != ""); if (c[f] > m) m = c[f] }
     END { for (i = 1; i <= m; i++) for (j = 1; j <= f; j++) if (i <= c[j]) { o[++n] = a[j, i]; if (!top && s[j, i]) top = n }
           if (top) print o[top]
-          for (i = 1; i <= n && i <= 10; i++) if (i != top) print o[i] }' "$@" > "$NEWSFILE.tmp"
+          for (i = 1; i <= n && i <= 12; i++) if (i != top) print o[i] }' "$@" > "$NEWSFILE.tmp"
   if cmp -s "$NEWSFILE.tmp" "$NEWSFILE"; then rm -f "$NEWSFILE.tmp"; else mv "$NEWSFILE.tmp" "$NEWSFILE"; fi
 }
 update_news() { # fails if a source did not answer; its last stories stay
@@ -775,7 +780,7 @@ draw_live() { # under a live match: badge and minute, with each team's latest sc
   [ -n "$sh$sa$ps" ] && [ "$at" = "Half time" ] && at=HT
   bw=$(( LIVEW + 16 + $(textw REG 58 "$at") )); x=$(( ml + (mw - bw) / 2 ))
   if [ -n "$ps" ]; then                               # 58% [bar] 42%, right of the minute
-    bar=$(( mw - bw - 34 - 214 )); [ $bar -gt 220 ] && bar=220
+    bar=$(( mw - bw - 34 - 214 )); [ $bar -gt 300 ] && bar=300
     x=$(( ml + (mw - bw - 34 - 214 - bar) / 2 )); bx=$(( x + bw + 34 )); f=$(( bar * ps / 100 ))
     txt "$REG" 50 $(( y + 102 )) "$bx" 0 l "$ps%"; txt "$REG" 50 $(( y + 102 )) $(( bx + bar + 122 )) 0 l "$(( 100 - ps ))%"
     box $(( y + 120 )) $(( bx + 104 )) "$bar" 12 BLACK; box $(( y + 122 )) $(( bx + 104 + f )) $(( bar - f - 2 )) 8 WHITE
@@ -787,42 +792,42 @@ draw_live() { # under a live match: badge and minute, with each team's latest sc
   img "$DIR/fonts/live.png" "$x" $(( y + 103 )); txt "$REG" 58 $(( y + 96 )) $(( x + LIVEW + 16 )) 0 l "$at"
 }
 draw_scorer() { # draw_scorer LEFT NAME-AND-MINUTE, centred in sw
-  t=$2; p=$(fitpx REG 46 "$sw" "$(plain "$t")")
-  [ "$p" -lt 30 ] && { t=$(echo "$t" | sed 's/^\([A-Z]\)[^ -]*-/\1-/'); p=$(fitpx REG 46 "$sw" "$(plain "$t")"); }   # Williams-Barnett -> W-Barnett
-  txt "$REG" "$p" $(( y + 142 - p * 794 / 1000 )) "$1" $(( W - $1 - sw )) c "$t"
+  t=$2; p=$(fitpx REG 50 "$sw" "$(plain "$t")")
+  [ "$p" -lt 30 ] && { t=$(echo "$t" | sed 's/^\([A-Z]\)[^ -]*-/\1-/'); p=$(fitpx REG 50 "$sw" "$(plain "$t")"); }   # Williams-Barnett -> W-Barnett
+  txt "$REG" "$p" $(( y + 140 - p * 794 / 1000 )) "$1" $(( W - $1 - sw )) c "$t"
 }
 plain() { # without accents, for textw, which only knows ASCII
   echo "$1" | sed 's/á/a/g; s/à/a/g; s/â/a/g; s/ã/a/g; s/ä/a/g; s/å/a/g; s/ă/a/g; s/ą/a/g; s/é/e/g; s/è/e/g; s/ê/e/g; s/ë/e/g; s/ę/e/g; s/ě/e/g; s/ė/e/g; s/í/i/g; s/ì/i/g; s/î/i/g; s/ï/i/g; s/ı/i/g; s/ó/o/g; s/ò/o/g; s/ô/o/g; s/õ/o/g; s/ö/o/g; s/ø/o/g; s/ő/o/g; s/ú/u/g; s/ù/u/g; s/û/u/g; s/ü/u/g; s/ů/u/g; s/ű/u/g; s/ñ/n/g; s/ń/n/g; s/ň/n/g; s/ç/c/g; s/ć/c/g; s/č/c/g; s/š/s/g; s/ş/s/g; s/ș/s/g; s/ś/s/g; s/ž/z/g; s/ź/z/g; s/ż/z/g; s/ý/y/g; s/ÿ/y/g; s/ł/l/g; s/ğ/g/g; s/Á/A/g; s/À/A/g; s/Â/A/g; s/Ã/A/g; s/Ä/A/g; s/Å/A/g; s/É/E/g; s/È/E/g; s/Ê/E/g; s/Ó/O/g; s/Ò/O/g; s/Ô/O/g; s/Ö/O/g; s/Ø/O/g; s/Ú/U/g; s/Ü/U/g; s/Š/S/g; s/Ş/S/g; s/Ś/S/g; s/Ž/Z/g; s/Ż/Z/g; s/Ç/C/g; s/Ć/C/g; s/Č/C/g'
 }
-draw_matches() { # the next two matches, under the week, beside the league's logo if there is one
-  touch "$MDRAWN"; MSHOWN=$(next_matches 2); rm -f "$ICONS"
+draw_matches() { # the next two matches, one above the other: crest, names, crest, and below them when
+  touch "$MDRAWN"; MSHOWN=$(next_matches 2); n=$(echo "$MSHOWN" | wc -l)
   echo "$MSHOWN" | cut -d'|' -f10 | tr '\n' '|' > "$SHOWN"
   if [ -z "$MSHOWN" ]; then
     [ -f "$MATCHFILE" ] && t="No matches scheduled" || t="Matches need Wi-Fi"
     txt "$MED" 64 $(( MP + MPH / 2 - 33 )) 0 $(( W - LW )) c "$t"; return
   fi
-  y=$MY; ml=$MG
-  # One logo when both matches are of the same league, else a small one beside each.
-  lg=$(echo "$MSHOWN" | cut -d'|' -f7 | sort -u); mixed=0
-  case "$lg" in *"
-"*) mixed=1; echo "$MSHOWN" | cut -d'|' -f7 | tr '\n' '|' > "$ICONS"
-      for l in $lg; do [ -f "$LOGOS/$l-small.png" ] && ml=$(( MG + LOGOW + 22 )); done;;
-    *) l="$LOGOS/${lg:-${MATCHES%% *}}.png"
-       [ -f "$l" ] && { img "$l" "$MG" $(( MP + (MPH - LOGOH) / 2 )); ml=$(( MG + LOGOW + 22 )); echo "$lg|$lg" > "$ICONS"; };;
-  esac
-  mr=$(( W - LW + MG )); mw=$(( W - ml - mr ))       # the matches are centred in what is left
+  ml=$MG; mw=$(( LW - 2 * MG )); mr=$(( W - LW + MG )); y=$(( MP + 4 )); d=$(( MPH - 366 ))
+  if [ "$n" -gt 1 ]; then box $(( MP + MPH / 2 - 1 )) "$MG" "$mw" 3 BLACK
+  else y=$(( MP + MPH / 4 )); cat "$SHOWN" "$SHOWN" > "$SHOWN.$$" && mv "$SHOWN.$$" "$SHOWN"; fi      # a single one in the middle
   echo "$MSHOWN" | while IFS='|' read -r who day at sh sa ps l hi ai _; do
-    [ $mixed = 1 ] && [ -f "$LOGOS/$l-small.png" ] && img "$LOGOS/$l-small.png" $(( MG + (LOGOW - 110) / 2 )) $(( y + 31 ))
+    cy=$(( y + 52 + d / 3 )); b=$(( y + 134 + d * 5 / 9 ))      # the middle of the two lines
     n=$(plain "$who")
-    if has_crests 62; then         # crest, names, crest: centred together
-      p=$(fitpx SEMI 80 $(( mw - 2 * CREST - 40 )) "$n"); w=$(textw SEMI "$p" "$n")
-      x=$(( ml + (mw - w - 2 * CREST - 40) / 2 )); cy=$(( y + 21 ))
-      img "$LOGOS/teams/62/$hi.png" "$x" "$cy"; img "$LOGOS/teams/62/$ai.png" $(( x + CREST + 40 + w )) "$cy"
-      txt "$SEMI" "$p" $(( y + 74 - p * 794 / 1000 )) $(( x + CREST + 20 )) 0 l "$who"
-    else p=$(fitpx SEMI 80 "$mw" "$n"); txt "$SEMI" "$p" $(( y + 74 - p * 794 / 1000 )) "$ml" "$mr" c "$who"; fi
-    if [ "$day" = Live ]; then draw_live
-    else txt "$REG" 62 $(( y + 93 )) "$ml" "$mr" c "$day  ·  $at"; fi
-    y=$(( y + MRH ))
+    if has_crests 92; then         # crest, names, crest: centred together
+      p=$(fitpx SEMI 100 $(( mw - 2 * CREST - 44 )) "$n"); w=$(textw SEMI "$p" "$n")
+      x=$(( ml + (mw - w - 2 * CREST - 44) / 2 ))
+      img "$LOGOS/teams/92/$hi.png" "$x" $(( cy - 46 )); img "$LOGOS/teams/92/$ai.png" $(( x + CREST + 44 + w )) $(( cy - 46 ))
+      txt "$SEMI" "$p" $(( cy - p * 516 / 1000 )) $(( x + CREST + 22 )) 0 l "$who"
+    else p=$(fitpx SEMI 100 "$mw" "$n"); txt "$SEMI" "$p" $(( cy - p * 516 / 1000 )) "$ml" "$mr" c "$who"; fi
+    if [ "$day" = Live ]; then y0=$y; y=$(( b - 126 )); draw_live; y=$y0
+    else                           # the league's symbol, day and time; in the last hour the minutes left instead of the day
+      l=${l:-${MATCHES%% *}}; iw=0; [ -f "$LOGOS/$l-mini.png" ] && iw=84
+      if [ -n "$sh" ]; then t=$at; sw=$(( 24 + 36 + $(textw SEMI 60 "Starts in $sh min") )); else t="$day  ·  $at"; sw=0; fi
+      p=$(fitpx REG 66 $(( mw - iw - sw )) "$t"); w=$(textw REG "$p" "$t"); x=$(( ml + (mw - iw - w - sw) / 2 ))
+      [ $iw -gt 0 ] && img "$LOGOS/$l-mini.png" "$x" $(( b - 35 ))
+      txt "$REG" "$p" $(( b - p * 516 / 1000 )) $(( x + iw )) 0 l "$t"
+      [ -n "$sh" ] && img "$DIR/fonts/soon/$sh.png" $(( x + iw + w + 24 )) $(( b - 29 ))      # an image: white text from FBInk comes out black
+    fi
+    y=$(( y + MPH / 2 - 1 ))
   done
 }
 has_crests() { [ -n "$hi" ] && [ -f "$LOGOS/teams/$1/$hi.png" ] && [ -f "$LOGOS/teams/$1/$ai.png" ]; }   # has_crests [FOLDER]: both or none
@@ -1384,7 +1389,8 @@ EOF
   if [ ! -f "$pg" ]; then nodata "Loading..."
   elif [ "$st" = pre ]; then match_preview "$l"
   else match_stats; fi
-  txt "$REG" 34 1026 0 0 c "Tap anywhere to go back"
+  [ -n "$l" ] && { img "$DIR/fonts/frames/330x60.png" "$VW_M" 1004; txt "$SEMI" 46 1010 "$VW_M" $(( W - VW_M - 330 )) c "League table"; }     # see on_tap
+  txt "$REG" 34 1026 0 0 c "Tap anywhere else to go back"
 }
 match_preview() { # match_preview LEAGUE
   box 226 723 3 770 BLACK
@@ -1571,10 +1577,9 @@ section_at() { # section_at X Y -> which part of the screen is there
   elif [ "$1" -lt "$LW" ]; then
     if [ "$2" -lt $(( DTOP - 12 )) ]; then echo time
     elif [ "$MATCHES" = off ] || [ "$2" -lt $(( MP - 5 )) ]; then echo calendar        # the date too
-    else   # a league's logo opens its table, a match its own page
-      row=$(( $2 < MP + MPH / 2 ? 1 : 2 )); l=""; m=$(cut -d'|' -f$row "$SHOWN" 2>/dev/null)
-      [ "$1" -lt $(( MG + LOGOW + 12 )) ] && l=$(cut -d'|' -f$row "$ICONS" 2>/dev/null)
-      if [ -n "$l" ]; then echo "league:$l"; elif [ -n "$m" ]; then echo "match:$m"; else echo matches; fi
+    else   # a match opens its own page
+      row=$(( $2 < MP + MPH / 2 ? 1 : 2 )); m=$(cut -d'|' -f$row "$SHOWN" 2>/dev/null)
+      if [ -n "$m" ]; then echo "match:$m"; else echo matches; fi
     fi
   elif [ "$2" -lt $(( C2 - 5 )) ]; then echo weather
   elif [ $C2H -gt 0 ] && [ "$2" -lt $(( C2 + C2H + 5 )) ]; then
@@ -1624,6 +1629,10 @@ on_tap() { # $1,$2 raw touch position
         *) v=main;;
       esac
     elif [ "$cur" != main ]; then v=main
+      case "$cur" in match:*)              # its button opens the league's table
+        l=$(awk -F'|' -v e="${cur#*:}" '$16 == e { sub(/^[^:]*:/, "", $13); print $13; exit }' "$MATCHFILE" 2>/dev/null)
+        [ -n "$l" ] && [ "$sx" -lt 480 ] && [ "$sy" -ge 980 ] && v=league:$l;;
+      esac
     else
       layout; v=$(section_at "$sx" "$sy")
       if [ "$v" = countdown ]; then        # open the picker on the months of the chosen year (or this one)

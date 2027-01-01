@@ -33,7 +33,8 @@ MATCHES=off
 # News: a headline under the date, in place of the calendar (tap the date for that), and
 # another one every minute. Tap a headline for its summary. Sources:
 # toi = Times of India, bbc = BBC India, bbcworld = BBC World, hindu = The Hindu,
-# ie = Indian Express; or off. Several take turns: NEWS="toi bbc".
+# ie = Indian Express, football = BBC Football, cricket = the Indian cricket team (ESPNcricinfo);
+# or off. Several take turns: NEWS="toi bbc football cricket".
 NEWS=off
 
 # Holidays: a dot under each one on the calendar, and a line for the next one.
