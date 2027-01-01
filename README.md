@@ -177,12 +177,10 @@ KUAL → Table Clock → **Start clock automatically at boot: OFF**, then delete
 
 ## News (optional)
 
-Set `NEWS="toi bbc"` in `config.sh` (the sources are listed there) for a **News** button in
-the bottom right corner. It opens the headlines with the time still on the screen: the top
-story with its summary, and four more. Tap one for its summary, tap again for the headlines,
-and tap the time for the clock. The news stays open until then, and is fetched every 30
-minutes, straight from the sources' public RSS feeds (over HTTPS, so the Kindle's `curl`
-must support it).
+Set `NEWS="toi bbc"` in `config.sh` (the sources are listed there) to show a headline under
+the date, in place of the calendar, and another one every minute. Tap it for its summary, and
+tap the date for the calendar. The news is fetched every 30 minutes, straight from the
+sources' public RSS feeds (over HTTPS, so the Kindle's `curl` must support it).
 
 ## Football matches (optional)
 

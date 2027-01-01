@@ -356,7 +356,7 @@ class Matches(ClockTest):
         src = self.moved(f"{CLOCK}/bin/clock.sh"); self.put("loop.sh", src[src.index('\nwhile [ ! -f "$STOP" ]; do') + 1:src.index("\ncleanup\n", src.index('\nwhile [ ! -f "$STOP" ]; do'))])
         start = src[src.index("\nlastmin=$(date") + 1:].split("\n")[0]
         self.stub("usleep", 'k=$(cat "$BOX/k" 2>/dev/null); k=$((k + 1)); echo $k > "$BOX/k"; [ $k -ge 8 ] && touch "$BOX/tmp/tableclock.stop"; /bin/sleep 0.1')
-        for v in ("match:77", "match:78", "league:eng.1", "matches", "calendar", "weather", "time", "news", "news:1"):
+        for v in ("match:77", "match:78", "league:eng.1", "matches", "calendar", "weather", "time", "story"):
             self.put("k", "0"); self.put("calls", "")
             out = self.sh(f'STOP=$BOX/tmp/tableclock.stop; rm -f "$STOP"; layout; VIEW=main; PIDS=; {start}\nlastmin=x; echo {v} > "$VIEWFLAG"; . "$BOX/loop.sh"; wait; echo alive $((MINS))', "2026-12-31 06:31")
             self.assertTrue(out.endswith("alive 1"), (v, out, self.err)); self.assertEqual(self.err, "", v)
@@ -656,22 +656,37 @@ class News(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
         self.feeds(); self.sh("update_news"); os.utime(self.p("tmp/tableclock/news"), (1, 1)); self.sh("update_news")
         self.assertEqual(os.path.getmtime(self.p("tmp/tableclock/news")), 1)
 
-    def test_button(self):
-        self.assertIn("news.png", self.images(self.draw("draw_all"))); self.assertNotIn("news.png", self.images(self.draw("draw_all", config="NEWS=off")))
+    def home(self, now=None, config="MATCHES=eng.1"): return self.draw("draw_all", now, config)
 
-    def test_screens(self):
-        self.feeds(); self.sh("update_news"); time = [c for c in self.draw("draw_time") if c.kind == "text"]
-        for v, want in (("news", ["B one", "Sum B", "T one", "T two", "BBC  ·  20 min ago", "BBC  ·  1 day ago"]), ("news:1", ["B one", "Sum B"]),
-                        ("news:2", ["T one", "Times of India gives no summary for this story."]), ("news:3", ["T two"]), ("news:9", ["This story is gone"])):
-            calls = self.draw("draw_view " + v); t = self.texts(calls)
-            for x in want: self.assertIn(x, t, v)
-            self.assertEqual([c.args for c in calls if c.kind == "text"][:2], [c.args for c in time], v)        # the time as on the main screen
+    def test_a_new_headline_every_minute_in_place_of_the_calendar(self):
+        self.feeds(); self.sh("update_news"); seen = []
+        for m in range(30, 36):
+            t = self.texts(self.home(f"2026-12-31 06:{m}")); seen += [x for x in t if x in ("B one", "T one", "T two", "B two", "T three")]; self.assertNotIn("M", t)
+        self.assertEqual(len(seen), 6); self.assertEqual(len(set(seen)), 5); self.assertEqual(seen[0], seen[5])
+
+    def test_headline_stays_between_the_lines(self):
+        for n in (1, 6, 9, 14, 30):
+            self.put("tmp/tableclock/news", f"{epoch(self.NOW) - 3600}|Times of India|{'Headline ' * n}|\n")
+            calls = [c for c in self.home() if c.kind == "text"]; i = [k for k, c in enumerate(calls) if "Headline" in c.text]
+            by = calls[i[-1] + 1]; self.assertEqual(by.text, "Times of India  ·  1 h ago")
+            self.assertGreaterEqual(calls[i[0]].top, 511); self.assertLessEqual(by.top + by.px, 696); self.assertGreaterEqual(by.top, calls[i[-1]].top + calls[i[-1]].px)
+
+    def test_without_matches_the_summary_is_shown_too(self):
+        self.feeds(); self.sh("update_news"); t = " ".join(self.texts(self.home("2026-12-31 06:30", "")) + self.texts(self.home("2026-12-31 06:31", "")) + self.texts(self.home("2026-12-31 06:32", "")))
+        self.assertTrue("Sum B" in t or "Officials" in t or "Sum 3" in t)
+
+    def test_story(self):
+        time = [c.args for c in self.draw("draw_time") if c.kind == "text"]
+        for line, want in (("B one|Sum B", ["B one", "Sum B"]), ("T one|", ["T one", "X gives no summary for this story."]), ("T two|" + self.LONG, ["T two"])):
+            self.put("tmp/tableclock.news", f"{epoch(self.NOW)}|X|{line}\n"); calls = self.draw("draw_view story"); t = self.texts(calls)
+            for x in want: self.assertIn(x, t)
+            self.assertEqual([c.args for c in calls if c.kind == "text"][:2], time)      # the time as on the main screen
             for c in calls:
-                if c.kind == "text": self.assertTrue(0 <= c.top and c.top + c.px <= 1072 and 0 <= c.left < 1448, (v, c.args))
-        self.assertEqual(" ".join(x for x in self.texts(self.draw("draw_view news:3")) if "fficials" in x or "district" in x).count("district"), 9)   # all of a long summary
+                if c.kind == "text": self.assertTrue(0 <= c.top and c.top + c.px <= 1072 and 0 <= c.left < 1448, c.args)
+        self.assertEqual(" ".join(t).count("district"), 9)                               # all of a long summary
 
     def test_without_news(self):
-        self.assertIn("News needs Wi-Fi", self.texts(self.draw("draw_view news")))
+        self.assertIn("News needs Wi-Fi", self.texts(self.home())); self.assertIn("News needs Wi-Fi", self.texts(self.draw("draw_view story")))
 
     def test_wrapping(self):
         t = "More than 40 dead and dozens missing in Kashmir avalanche that buried village"
@@ -700,13 +715,10 @@ class Touch(ClockTest):
         for v in ("time", "weather", "calendar", "holidays", "aqi"): self.assertEqual(self.tap(700, 700, v), "main")
 
     def test_news_taps(self):
-        on = dict(config="NEWS=toi"); self.put("tmp/tableclock.news", "1|a|b|\n" * 5)
-        self.assertEqual(self.tap(1350, 1000, **on), "news"); self.assertEqual(self.tap(1200, 900, **on), "holidays"); self.assertEqual(self.tap(1350, 1000), "holidays")
-        for x, y, v in ((400, 200, "main"), (400, 700, "news:1"), (1200, 60, "news:2"), (1200, 400, "news:3"), (1200, 600, "news:4"), (1200, 1000, "news:5")):
-            self.assertEqual(self.tap(x, y, "news", **on), v)
-        self.assertEqual(self.tap(700, 700, "news:3", **on), "news")
-        self.put("tmp/tableclock.news", "1|a|b|\n"); self.assertEqual(self.tap(1200, 600, "news", **on), "main")
-        self.put("tmp/tableclock.news", ""); self.assertEqual(self.tap(400, 700, "news", **on), "main")
+        on = dict(config="NEWS=toi; MATCHES=eng.1")
+        for x, y, v in ((400, 200, "time"), (400, 455, "calendar"), (400, 600, "story"), (400, 800, "matches"), (1200, 900, "holidays")): self.assertEqual(self.tap(x, y, **on), v)
+        self.assertEqual(self.tap(400, 455), "calendar"); self.assertEqual(self.tap(400, 900, config="NEWS=toi"), "story")
+        for x, y in ((400, 200), (400, 700), (1200, 600)): self.assertEqual(self.tap(x, y, "story", **on), "main")
 
     def test_taps_just_after_start_are_ignored(self):
         self.assertEqual(self.tap(400, 200, pre="POWERDEV=x; START=$(date +%s)"), "")

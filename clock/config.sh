@@ -30,7 +30,8 @@ MIDDLE_CARD=aqi
 # MATCHES="uefa.champions eng.1" shows Champions League matches first when both are on.
 MATCHES=off
 
-# News: a button in the bottom right corner opens the headlines, under the time. Sources:
+# News: a headline under the date, in place of the calendar (tap the date for that), and
+# another one every minute. Tap a headline for its summary. Sources:
 # toi = Times of India, bbc = BBC India, bbcworld = BBC World, hindu = The Hindu,
 # ie = Indian Express; or off. Several take turns: NEWS="toi bbc".
 NEWS=off
