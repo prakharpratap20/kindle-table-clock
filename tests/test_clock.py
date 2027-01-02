@@ -1145,7 +1145,7 @@ class Touch(ClockTest):
 
 class Pictures(ClockTest):      # pages that are ready to be shown
     CONFIG = "AQI_SCALE=off; HOLIDAYS=india; MIDDLE_CARD=countdown; WEEK_START=mon; NEWS=toi"
-    PRE = 'FB=$BOX/fb; lastmin=$(date +%H%M); TS=set\n'
+    PRE = 'FB=$BOX/fb; lastmin=$(date +%H%M); lastday=$(date +%d); TS=set\n'
 
     def setUp(self):
         super().setUp(); self.put("sys/class/graphics/fb0/stride", "1448\n"); self.weather(); self.put("mnt/us/extensions/clock/countdown", "2027-03-19\n"); self.touch(-60)
@@ -1178,7 +1178,7 @@ class Pictures(ClockTest):      # pages that are ready to be shown
 
     def test_pages_are_made_ready_on_the_home_screen(self):
         calls, fb = self.run_('draw_all; cp "$FB" "$BOX/home"; n=0; while prepare_page; do n=$((n + 1)); cmp "$FB" "$BOX/home" || echo differs; done; echo $n')
-        self.assertEqual(self.out, "7"); self.assertFalse([c for c in calls if "|-s" in c])          # nothing was shown
+        self.assertEqual(self.out, "8"); self.assertFalse([c for c in calls if "|-s" in c])          # nothing was shown
         for v in ("weather", "holidays", "calendar", "countdown"): self.assertEqual(self.run_(f"open_page {v}")[0], [], v)
         self.assertEqual(self.run_("prepare_page || echo ready")[0], []); self.assertEqual(self.out, "ready")
 
@@ -1186,7 +1186,7 @@ class Pictures(ClockTest):      # pages that are ready to be shown
         t = epoch("2026-12-31 20:00"); eng = "MATCHES=eng.1"; row = lambda k, h="Leeds", at=t, st="pre": f"{at}|{h}|Everton|true|{st}||||20261231||||1:eng.1|11|22|{k}\n"
         self.put("standings.json", standings(20)); self.put("tmp/tableclock/matches", row(77) + row(78) + row(79)); self.put("tmp/tableclock/matches_ok", str(epoch(self.NOW)))
         for k in (77, 78): self.put(f"summary-{k}.json", summary("pre"))
-        ready = 'n=0; while prepare_page; do n=$((n + 1)); [ "$(cksum < "$FB")" = "$h" ] || echo differs; done; echo $n'; self.run_('update_tables; draw_all; fetch_ahead; h=$(cksum < "$FB")\n' + ready, config=eng); self.assertEqual(self.out, "12")
+        ready = 'n=0; while prepare_page; do n=$((n + 1)); [ "$(cksum < "$FB")" = "$h" ] || echo differs; done; echo $n'; self.run_('update_tables; draw_all; fetch_ahead; h=$(cksum < "$FB")\n' + ready, config=eng); self.assertEqual(self.out, "13")
         for v in ("match:77", "match:78", "matches", "league:eng.1"):
             calls, a = self.run_(f'open_match 77; LISTSHOWN=; rm -f "$LISTED"; open_page {v}; [ "$MPT" ] && echo page; echo "$LISTSHOWN" | grep -c Everton; cat "$LISTED" 2>/dev/null', config=eng); self.assertEqual(calls, [], v)
             self.assertEqual(self.out.split(), {"matches": ["3", "77", "78", "79"], "league:eng.1": ["3"]}.get(v, ["page", "0"])); self.run_(f"draw_view {v}", config=eng); self.assertEqual(self.get("fb"), a, v)      # the very same page
@@ -1220,7 +1220,7 @@ class Pictures(ClockTest):      # pages that are ready to be shown
             self.assertIn("stopped", self.out, view); self.assertTrue(self.out.endswith("same"), self.out); self.assertNotIn("made", self.out)
 
     def test_no_pictures_when_memory_is_short(self):
-        for free, n in ((11000, "0"), (12000, "7")):
+        for free, n in ((11000, "0"), (12000, "8")):
             self.stub("df", f'echo "Filesystem 1K-blocks Used Available Use% Mounted on"; echo "tmpfs 65536 1 {free} 50% /var"'); self.run_("draw_all; n=0; while prepare_page; do n=$((n + 1)); done; echo $n"); self.assertEqual(self.out, n)
 
     def test_page_changes_flash_now_and_then(self):
@@ -1238,11 +1238,19 @@ class Pictures(ClockTest):      # pages that are ready to be shown
         later = self.GO + 'FAKE_NOW=$((FAKE_NOW + 60)); show_home weather; echo "shown" >> $BOX/calls; home_late'        # a minute later: the time, and then the news
         calls, _ = self.run_(later); i = calls.index("shown"); self.assertTrue(any("fonts/time" in c for c in calls[:i])); self.assertFalse(any("fonts/frames" in c for c in calls)); self.assertTrue(any("News" in c for c in calls[i:]))
 
+    def test_left_before_the_new_minute_was_drawn(self):       # only the time is drawn, then the news
+        calls, _ = self.run_("draw_all; lastmin=0629; leave_home; open_page weather; : > $BOX/calls; show_home weather; echo shown >> $BOX/calls; home_late")
+        i = calls.index("shown"); self.assertTrue(any("fonts/time" in c for c in calls[:i])); self.assertFalse(any("fonts/frames" in c for c in calls)); self.assertTrue(any("News" in c for c in calls[i:]))
+
+    def test_the_month_after_is_ready(self):
+        for now, name, other in ((None, "calendar-2027-1", "calendar-2026-12"), ("2027-03-09 05:00", "calendar-2027-4", "calendar-2027-3")):
+            self.run_('draw_all; while prepare_page; do :; done; prepare_queue; ls "$PICS"; [ -f "$CALMONTH.x" ] && echo left; true', now); pics = self.out.split(); self.assertIn(name, pics); self.assertIn(other, pics); self.assertEqual(len([p for p in pics if p.startswith("calendar") and not p.endswith(".key")]), 2, pics)
+
     def test_home_is_drawn_again_when_something_changed(self):
         full = lambda change, before=self.GO: any("fonts/frames" in c for c in self.run_(before + change + "; show_home weather")[0])
         self.assertFalse(full(":")); self.assertTrue(full("FAKE_NOW=$((FAKE_NOW + 86400))")); self.assertTrue(full('echo 2027-05-05 > "$CDFILE"')); self.put("mnt/us/extensions/clock/countdown", "2027-03-19\n")
         self.assertTrue(full("FAKE_NOW=$((FAKE_NOW + 7200))"))                                         # "Updated 2 h ago"
-        self.assertTrue(full("lastmin=0629", "")); self.assertTrue(full(":", "draw_all; lastmin=0629; leave_home; open_page weather; : > $BOX/calls\n"))      # left before the new minute was drawn
+        self.assertTrue(full(":", "draw_all; lastday=30; leave_home; open_page weather; : > $BOX/calls\n"))      # left before the new day was drawn
         self.assertTrue(full('/bin/sleep 1; touch "$WEATHER"')); self.touch(-60)
         self.assertTrue(any("fonts/frames" in c for c in self.run_(self.GO + 'show_home ""')[0]))      # a repair
 

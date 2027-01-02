@@ -2254,7 +2254,8 @@ prepare_page() { # on the home screen: make the picture of one page that has non
   [ -n "$PREPQ" ] || prepare_queue
   while [ -n "$PREPQ" ]; do                       # the pages not yet looked at in this round
     [ -f "$VIEWFLAG" ] && return 1                # a tap goes first
-    _v=${PREPQ%% *}; PREPQ=${PREPQ#* }; make_page "$_v" && return 0
+    _v=${PREPQ%% *}; PREPQ=${PREPQ#* }
+    if [ "$_v" = months ]; then prepare_month 1 && return 0; else make_page "$_v" && return 0; fi
   done
   return 1
 }
@@ -2263,9 +2264,10 @@ prepare_queue() {
   [ "$MATCHES" = off ] || {
     _m=$(tr '|' ' ' < "$SHOWN" 2>/dev/null); for _v in $_m; do PREPQ="${PREPQ}match:$_v "; done; PREPQ="${PREPQ}matches "
     for _v in $MATCHES; do PREPQ="${PREPQ}table:$_v "; [ -s "$TABLES-$_v" ] && PREPQ="${PREPQ}league:$_v "; done; }
-  PREPQ="${PREPQ}time stopwatch timer "           # these every minute
+  PREPQ="${PREPQ}months time stopwatch timer "    # the month after; the last three every minute
+  _y=$(date +%Y); _n=$(num "$(date +%m)"); _m="$_m calendar-$_y-$_n calendar-$(( _y + _n / 12 ))-$(( _n % 12 + 1 ))"
   for _v in "$PICS"/match:*.key "$PICS"/calendar-*.key; do   # those of other matches and months go
-    _v=${_v%.key}; case " $_m calendar-$(date +%Y)-$(num "$(date +%m)") " in *" ${_v##*match:} "*|*" ${_v##*/} "*) ;; *) rm -f "$_v" "$_v.key";; esac; done
+    _v=${_v%.key}; case " $_m " in *" ${_v##*match:} "*|*" ${_v##*/} "*) ;; *) rm -f "$_v" "$_v.key";; esac; done
 }
 make_page() { # make_page VIEW: its picture, unless there is one (then it fails); nothing is shown
   page_key "$1"; [ -n "$PK" ] || return 1
@@ -2277,17 +2279,17 @@ make_page() { # make_page VIEW: its picture, unless there is one (then it fails)
   pic_save "$PN" && echo "$PK" > "$PICS/$PN.key"
   pic_load back
 }
-prepare_month() { # while the calendar is open: the month after, then the one before; fails if both are ready
+prepare_month() { # prepare_month [1]: while the calendar is open, the month after, then the one before (1: not that); fails if they are ready
   cal_month
   for _v in "$(( CALY + CALM / 12 )) $(( CALM % 12 + 1 ))" "$(( CALM == 1 ? CALY - 1 : CALY )) $(( CALM == 1 ? 12 : CALM - 1 ))"; do
     echo "$_v" > "$CALMONTH.x"; _c=$CALMONTH; CALMONTH=$CALMONTH.x; make_page calendar; _r=$?; CALMONTH=$_c; rm -f "$CALMONTH.x"
-    [ $_r = 0 ] && return 0
+    [ $_r = 0 ] && return 0; [ -n "$1" ] && return 1
   done
   return 1
 }
-leave_home() { # keep the picture of the home screen, unless a new minute has just begun and it isn't drawn yet
-  HOMEMIN=$(date +%H%M); HOMEDAY=""
-  [ "$HOMEMIN" = "$lastmin" ] && pic_save home && { HOMEDAY=$(date +%Y%m%d); HOMECD=$(cat "$CDFILE" 2>/dev/null); }
+leave_home() { # keep the picture of the home screen, with the minute it shows; not if a new day has just begun and isn't drawn yet
+  HOMEMIN=$lastmin; HOMEDAY=""
+  [ "$(date +%d)" = "$lastday" ] && pic_save home && { HOMEDAY=$(date +%Y%m%d); HOMECD=$(cat "$CDFILE" 2>/dev/null); }
 }
 show_home() { # show_home VIEW-BEFORE: back to the home screen; HOMELATE=1: call home_late once it is shown
   HOMELATE=""
