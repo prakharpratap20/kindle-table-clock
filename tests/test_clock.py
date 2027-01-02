@@ -1112,10 +1112,17 @@ class Touch(ClockTest):
         out = self.sh('OD=1; on_tap() { echo "$1 $2"; touch "$STOP"; }; touch_loop "$BOX/ev"')
         self.assertEqual(out, "300 700")
 
+    def test_a_tap_counts_when_the_finger_lands(self):
+        self.ev((0, 3, 57, 5), (0, 3, 53, 300), (0, 3, 54, 700), (0, 0, 0, 0))      # not lifted yet
+        self.assertEqual(self.sh('OD=1; on_tap() { echo "$1 $2"; touch "$STOP"; }; touch_loop "$BOX/ev"'), "300 700"); os.remove(self.p("tmp/tableclock.stop"))
+        press = lambda k, *at: [(k, 3, 57, 5 + k), *at, (k, 0, 0, 0), (k + 90, 3, 57, -1), (k + 90, 0, 0, 0)]      # a second tap at the same place has no position of its own
+        self.ev(*press(0, (0, 3, 53, 300), (0, 3, 54, 700)), *press(500), *press(900, (900, 3, 54, 9)))
+        self.assertEqual(self.sh('OD=1; on_tap() { echo "$1 $2"; [ $2 = 9 ] && touch "$STOP"; }; touch_loop "$BOX/ev"'), "300 700\n300 700\n300 9")
+
     def test_a_finger_that_moves_is_one_tap(self):
-        move = [(i * 10, 3, c, 200 + i) for i in range(150) for c in (53, 54)]
+        move = [(i * 10, *e) for i in range(150) for e in ((3, 53, 200 + i), (3, 54, 200 + i), (0, 0, 0))]
         self.ev((0, 3, 57, 5), *move, (1600, 3, 57, -1), (1700, 3, 57, 6), (1700, 3, 53, 9), (1700, 3, 54, 8), (1750, 3, 57, -1))
-        out = self.sh('OD=1; on_tap() { echo "$1 $2"; [ $1 = 9 ] && touch "$STOP"; }; touch_loop "$BOX/ev"'); self.assertEqual(out, "349 349\n9 8")
+        out = self.sh('OD=1; on_tap() { echo "$1 $2"; [ $1 = 9 ] && touch "$STOP"; }; touch_loop "$BOX/ev"'); self.assertEqual(out, "200 200\n9 8")
 
     def test_a_tap_ends_the_wait(self):
         nap = 'mkfifo "$WAKE"; exec 4<> "$WAKE"; WAKEFD=4; POWERDEV=x; START=0; VIEW=main; TS=set; echo main > "$VIEWCUR"\n'
@@ -1165,6 +1172,36 @@ class Pictures(ClockTest):      # pages that are ready to be shown
         self.assertEqual(self.out, "4"); self.assertFalse([c for c in calls if "|-s" in c])          # nothing was shown
         for v in ("weather", "holidays", "calendar", "countdown"): self.assertEqual(self.run_(f"open_page {v}")[0], [], v)
         self.assertEqual(self.run_("prepare_page || echo ready")[0], []); self.assertEqual(self.out, "ready")
+
+    def test_match_pages_are_made_ready_too(self):
+        t = epoch("2026-12-31 20:00"); eng = "MATCHES=eng.1"; row = lambda k, h="Leeds", at=t, st="pre": f"{at}|{h}|Everton|true|{st}||||20261231||||1:eng.1|11|22|{k}\n"
+        self.put("standings.json", standings(20)); self.put("tmp/tableclock/matches", row(77) + row(78) + row(79)); self.put("tmp/tableclock/matches_ok", str(epoch(self.NOW)))
+        for k in (77, 78): self.put(f"summary-{k}.json", summary("pre"))
+        ready = 'n=0; while prepare_page; do n=$((n + 1)); [ "$(cksum < "$FB")" = "$h" ] || echo differs; done; echo $n'; self.run_('update_tables; draw_all; fetch_ahead; h=$(cksum < "$FB")\n' + ready, config=eng); self.assertEqual(self.out, "9")
+        for v in ("match:77", "match:78", "matches", "league:eng.1"):
+            calls, a = self.run_(f'open_match 77; LISTSHOWN=; rm -f "$LISTED"; open_page {v}; [ "$MPT" ] && echo page; echo "$LISTSHOWN" | grep -c Everton; cat "$LISTED" 2>/dev/null', config=eng); self.assertEqual(calls, [], v)
+            self.assertEqual(self.out.split(), {"matches": ["3", "77", "78", "79"], "league:eng.1": ["3"]}.get(v, ["page", "0"])); self.run_(f"draw_view {v}", config=eng); self.assertEqual(self.get("fb"), a, v)      # the very same page
+        drawn = lambda v, now=None: len(self.run_(f"open_page {v}", now, eng)[0]) > 1
+        self.assertTrue(drawn("match:77", "2026-12-31 19:30")); self.assertTrue(drawn("match:77", "2026-12-31 19:31")); self.assertTrue(drawn("matches", "2026-12-31 19:31"))           # the minutes left
+        self.put("tmp/tableclock/matches", row(77, "Hull") + row(78)); self.assertTrue(drawn("matches")); self.assertTrue(drawn("match:77")); self.assertTrue(drawn("league:eng.1")); self.assertFalse(drawn("match:78"))
+        self.put("tmp/tableclock/matches", row(77, at=t - 50000, st="in") + row(78)); now = "2026-12-31 06:40"; self.put("tmp/tableclock/matches_ok", str(epoch(now)))      # a match is on: always drawn
+        for v in ("match:77", "matches", "league:eng.1"): self.run_(f"open_page {v}", now, eng); self.assertTrue(drawn(v, now), v)
+        self.put("tmp/tableclock.matches", "78|"); self.run_("prepare_page", config=eng); self.assertNotIn("match:77", os.listdir(self.p("tmp/tableclock/pics"))); self.assertIn("match:78", os.listdir(self.p("tmp/tableclock/pics")))
+
+    def test_the_months_beside_are_made_ready(self):
+        for month, want in (("2026 12", {"2027-1", "2026-11"}), ("2027 1", {"2027-2", "2026-12"}), ("2027 5", {"2027-6", "2027-4"})):
+            self.sh('rm -rf "$PICS"'); self.put("tmp/tableclock.calmonth", month + "\n")
+            self.run_('open_page calendar; h=$(cksum < "$FB"); n=0; while prepare_month; do n=$((n + 1)); [ "$(cksum < "$FB")" = "$h" ] || echo differs; done; echo $n; cat "$CALMONTH"'); self.assertEqual(self.out, "2\n" + month)
+            self.assertEqual({x[9:] for x in os.listdir(self.p("tmp/tableclock/pics")) if x.startswith("calendar") and "key" not in x} - {month.replace(" ", "-")}, want)
+        calls, fb = self.run_("cal_tap 1400 60; open_page calendar"); self.assertEqual(calls, []); self.assertIn("June 2027", fb)
+        os.remove(self.p("tmp/tableclock.calmonth")); self.run_("prepare_page"); self.assertFalse([x for x in os.listdir(self.p("tmp/tableclock/pics")) if x.startswith("calendar-2027")])
+
+    def test_page_changes_flash_now_and_then(self):
+        kinds = lambda config="": ["flash" if "|-f|" in c else "fast" if "DU" in c else "full" for c in self.run_("for i in 1 2 3 4 5 6 7; do show_page; done", config=config)[0]]
+        self.assertEqual(kinds(), ["fast", "full"] * 5 + ["flash"] + ["fast", "full"]); self.assertEqual(kinds("PAGE_FLASH_EVERY=1"), ["flash"] * 7)
+
+    def test_a_tap_goes_before_making_pages_ready(self):
+        self.put("tmp/tableclock.view", "weather"); self.assertEqual(self.run_("prepare_page || echo no")[0], []); self.assertEqual(self.out, "no")
 
     GO = "draw_all; leave_home; open_page weather; : > $BOX/calls\n"
 

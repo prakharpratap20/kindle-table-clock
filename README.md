@@ -194,7 +194,8 @@ KUAL → Table Clock → **Start clock automatically at boot: OFF**, then delete
   the watchdog gives up or goes back to another version, and when the battery is below 50%.
 - Drawing a page takes up to 2 seconds, so the clock keeps pictures of the pages in memory (`open_page`,
   `prepare_page` and `show_home` in `clock.sh`): they are made while the home screen is shown, and made again
-  when something on them changes. A tap wakes the main loop through a pipe (`nap`).
+  when something on them changes. A tap counts when the finger lands, and wakes the main
+  loop through a pipe (`nap`). Pages change without the black flash of e-ink, except every sixth time (`PAGE_FLASH_EVERY`).
 - Autostart is an Upstart job (`clock/bin/tableclock.conf`) that the KUAL menu copies
   into `/etc/upstart`.
 

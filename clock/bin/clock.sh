@@ -23,6 +23,7 @@ NEWS_EVERY=1800                          # seconds between news checks
 WEATHER_EVERY=900                        # seconds between weather checks
 FLASH_EVERY=30                           # full flashing refresh every N minutes
 SLIDE_EVERY=15                           # seconds each page of the news stays, when the news is open
+PAGE_FLASH_EVERY=6                       # opening or closing a page flashes the screen black every so many times, which clears the traces; 1 = always
 VIEW_TIMEOUT=45                          # seconds a full-screen view stays (not the big clock: it stays until tapped)
 ROT=2                                    # framebuffer rotation: landscape, Kindle turned a quarter turn (3 = upright)
 
@@ -102,6 +103,11 @@ refresh() { # refresh [flash|fast] [top left width height]; fast: pure black and
   if [ $# -eq 4 ]; then "$FBINK" -q $_f -s top=$1,left=$2,width=$3,height=$4
   else "$FBINK" -q $_f -s; fi
   if [ $? = 0 ]; then DRAWBAD=0; else DRAWBAD=$(( ${DRAWBAD:-0} + 1 )); fi      # see watch_over
+}
+
+show_page() { # after a tap: at once in pure black and white (0.3 s instead of 0.5, and no black flash), then the greys; a flash now and then against traces
+  PAGES=$(( ${PAGES:-0} + 1 ))
+  if [ $(( PAGES % PAGE_FLASH_EVERY )) = 0 ]; then refresh flash; else refresh fast; refresh; fi
 }
 
 num() { _n=$1; while [ "${_n#0}" != "$_n" ] && [ ${#_n} -gt 1 ]; do _n=${_n#0}; done; echo "$_n"; }
@@ -1627,7 +1633,7 @@ matches_changed() { # is what draw_matches last showed out of date? (a new score
   [ "$MATCHES" != off ] && { [ "$MATCHFILE" -nt "$MDRAWN" ] || [ "$CRICKFILE" -nt "$MDRAWN" ] || [ "$(next_matches 2)" != "$MSHOWN" ]; }
 }
 view_matches() { # the next 8 matches, each in its own frame; a tap on one opens its page
-  LISTSHOWN=$(list_now matches); echo "$LISTSHOWN" > /tmp/tableclock.next; echo "$LISTSHOWN" | cut -d'|' -f10 > "$LISTED"
+  [ -n "$LISTREADY" ] || list_seen matches; echo "$LISTSHOWN" > /tmp/tableclock.next
   if [ -z "$LISTSHOWN" ]; then
     [ -f "$MATCHFILE" ] && nodata "No matches scheduled" || nodata "Matches need Wi-Fi"; return; fi
   i=0; OVER=-O
@@ -1639,7 +1645,7 @@ view_matches() { # the next 8 matches, each in its own frame; a tap on one opens
       mid REG 62 $(( y + 196 )) $(( x + 26 )) 661 "$day${at:+  ·  $at}${sh:+  ·  $sh}" l; continue;;
     esac
     case "$who" in
-      *" v "*) hn=${who%% v *}; an=${who#* v }; b=$at; t=$day; [ -n "$sh" ] && { b="$sh min"; t="Starts in"; };;
+      *" v "*) hn=${who%% v *}; an=${who#* v }; b=${at%%  ·*}; t=$day; [ -n "$sh" ] && { b="$sh min"; t="Starts in"; };;
       *) b=$(echo "$who" | sed 's/.* \([0-9]* - [0-9]*\) .*/\1/'); hn=${who%% "$b"*}; an=${who#*"$b" }
         t=$at; [ "$day" = Live ] || [ "$at" = "Full time" ] || t="$day, $at";;
     esac
@@ -1660,6 +1666,9 @@ view_matches() { # the next 8 matches, each in its own frame; a tap on one opens
 list_now() { # list_now matches|league:LEAGUE: what such a page lists now
   case $1 in matches) next_matches 8;; *) next_matches 5 "${1#*:}"; cat "$TABLES-${1#*:}" 2>/dev/null | cksum;; esac
 }
+list_seen() { # list_seen matches|league:LEAGUE: sets LISTSHOWN, and for a tap the matches in LISTED
+  LISTSHOWN=$(list_now "$1"); [ "$1" != matches ] || echo "$LISTSHOWN" | cut -d'|' -f10 > "$LISTED"
+}
 list_again() { # once a minute, and when scores arrive: draw such a page again if it has changed; it stays while a match is on
   [ "$1" = "$LISTMIN" ] && ! [ "$MATCHFILE" -nt "$LISTAT" ] && ! [ "$CRICKFILE" -nt "$LISTAT" ] && return
   LISTMIN=$1; touch "$LISTAT"
@@ -1675,8 +1684,8 @@ league_name() {
     esp.1) echo "La Liga";; ita.1) echo "Serie A";; ger.1) echo "Bundesliga";; ind.1) echo "Indian Super League";; *) echo "Matches";; esac
 }
 view_league() { # view_league LEAGUE: its whole table, and below it the next five matches
-  open_page "table:$1"; _pk=""                   # the table takes long to draw: a picture if there is one (this page itself has none)
-  LISTSHOWN=$(list_now "league:$1"); echo "$LISTSHOWN" | grep '|' > /tmp/tableclock.next
+  _r=$LISTREADY; open_page "table:$1"; LISTREADY=$_r      # the table takes long to draw: a picture if there is one
+  [ -n "$LISTREADY" ] || list_seen "league:$1"; echo "$LISTSHOWN" | grep '|' > /tmp/tableclock.next
   cw=287; x=6; OVER=-O
   while IFS='|' read -r who day at _ _ _ l hi ai _; do
     [ $x -gt 6 ] && box 866 $(( x - 1 )) 3 176 BLACK
@@ -2204,27 +2213,56 @@ pic_key() { # pic_key VIEW: all that its page depends on; nothing if it is alway
   case $1 in
     weather) load_weather; [ -n "$T" ] && echo "$(date +%Y%m%d%H) $(stale) $(icon "$C") $(cksum < "$WEATHER")";;
     holidays) date +%Y%m%d;;
-    calendar) [ -f "$CALMONTH" ] || date +%Y%m%d;;
+    calendar) cal_month; echo "$(date +%Y%m%d) $CALY $CALM";;
+    matches|league:*) case "$LISTSHOWN" in ''|*"|Live|"*) ;; *) echo "$(date +%Y%m%d) $(echo "$LISTSHOWN" | cksum)";; esac;;      # after list_seen
+    match:*) _x=${1#*:}; [ -s "$MPAGE-$_x" ] && ! match_on "$_x" && echo "$(date +%Y%m%d) $(next_matches 1 "$_x" | cksum) $(cksum < "$MPAGE-$_x")";;
     table:*) [ -s "$TABLES-${1#*:}" ] && cksum < "$TABLES-${1#*:}";;
     countdown) [ ! -f "$CDMONTH" ] && [ -s "$CDFILE" ] && echo "$(date +%Y%m%d) $(cat "$CDFILE")";;
   esac
 }
 pic_ready() { [ -n "$2" ] && [ -s "$PICS/$1" ] && [ "$(cat "$PICS/$1.key" 2>/dev/null)" = "$2" ]; }      # pic_ready VIEW KEY
+pic_name() { # pic_name VIEW: of its picture; the calendar has one for each month
+  case $1 in calendar) cal_month; echo "calendar-$CALY-$CALM";; *) echo "$1";; esac
+}
+page_key() { # page_key VIEW: sets PN and PK, the name and the key of its picture
+  case $1 in matches|league:*) list_seen "$1"; LISTREADY=1;; *) LISTREADY="";; esac
+  PN=$(pic_name "$1"); PK=$(pic_key "$1")
+}
 open_page() { # draw a view, or copy its picture if nothing has changed since
-  _pk=$(pic_key "$1")
-  if pic_ready "$1" "$_pk" && pic_load "$1"; then layout; return; fi
-  draw_view "$1"
-  [ -n "$_pk" ] && pic_save "$1" && echo "$_pk" > "$PICS/$1.key"
+  page_key "$1"
+  if pic_ready "$PN" "$PK" && pic_load "$PN"; then
+    layout; case $1 in match:*) read -r MPT < "$MPAGE-${1#*:}";; esac
+  else
+    set -- "$1" "$PN" "$PK"; draw_view "$1"            # which opens the page of the table for that of a league
+    [ -n "$3" ] && pic_save "$2" && echo "$3" > "$PICS/$2.key"
+  fi
+  LISTREADY=""
 }
 prepare_page() { # on the home screen: make the picture of one page that has none; fails if all are ready
-  _l=""; [ "$MATCHES" = off ] || for _v in $MATCHES; do _l="$_l table:$_v"; done
+  _l=""; _m=""; [ "$MATCHES" = off ] || {
+    _m=$(tr '|' ' ' < "$SHOWN" 2>/dev/null); for _v in $_m; do _l="$_l match:$_v"; done; _l="$_l matches"
+    for _v in $MATCHES; do _l="$_l table:$_v"; [ -s "$TABLES-$_v" ] && _l="$_l league:$_v"; done; }
+  for _v in "$PICS"/match:*.key "$PICS"/calendar-*.key; do   # those of other matches and months go
+    _v=${_v%.key}; case " $_m calendar-$(date +%Y)-$(num "$(date +%m)") " in *" ${_v##*match:} "*|*" ${_v##*/} "*) ;; *) rm -f "$_v" "$_v.key";; esac; done
   for _v in weather holidays countdown calendar $_l; do
-    _pk=$(pic_key "$_v"); [ -n "$_pk" ] || continue
-    pic_ready "$_v" "$_pk" && continue
-    pic_save back || return 1
-    ( draw_view "$_v" )                           # not shown: there is no refresh. In a subshell, so its variables stay there
-    pic_save "$_v" && echo "$_pk" > "$PICS/$_v.key"
-    pic_load back; return 0
+    [ -f "$VIEWFLAG" ] && return 1                # a tap goes first
+    make_page "$_v" && return 0
+  done
+  return 1
+}
+make_page() { # make_page VIEW: its picture, unless there is one (then it fails); nothing is shown
+  page_key "$1"; [ -n "$PK" ] || return 1
+  pic_ready "$PN" "$PK" && return 1
+  pic_save back || return 1
+  ( draw_view "$1" )                              # not shown: there is no refresh. In a subshell, so its variables stay there
+  pic_save "$PN" && echo "$PK" > "$PICS/$PN.key"
+  pic_load back
+}
+prepare_month() { # while the calendar is open: the month after, then the one before; fails if both are ready
+  cal_month
+  for _v in "$(( CALY + CALM / 12 )) $(( CALM % 12 + 1 ))" "$(( CALM == 1 ? CALY - 1 : CALY )) $(( CALM == 1 ? 12 : CALM - 1 ))"; do
+    echo "$_v" > "$CALMONTH.x"; _c=$CALMONTH; CALMONTH=$CALMONTH.x; make_page calendar; _r=$?; CALMONTH=$_c; rm -f "$CALMONTH.x"
+    [ $_r = 0 ] && return 0
   done
   return 1
 }
@@ -2317,7 +2355,7 @@ power_loop() { # a press of the power button (KEY_POWER, released) exits the clo
     fi
   done
 }
-touch_loop() {
+touch_loop() { # a tap counts as soon as the finger lands, at the end of its first report (0:0); lifting it only ends it
   exec 3< "$1"
   tx=0; ty=0; down=0; seen=""
   while [ ! -f "$STOP" ]; do
@@ -2328,14 +2366,15 @@ touch_loop() {
     while read -r _ _ _ _ et ec ev _; do
       if [ $down = 0 ]; then
         case "$et:$ec:$ev" in 1:330:0|3:57:65535) ;;            # release events: not a press
-          3:53:*|3:0:*|3:54:*|3:1:*|1:330:*|3:57:*) down=1;; esac
+          3:53:*|3:0:*|3:54:*|3:1:*|1:330:*|3:57:*) down=1; told="";; esac
       fi
       case "$et:$ec" in
         3:53|3:0) tx=$ev;;
         3:54|3:1) ty=$ev;;
+        0:0) [ $down = 1 ] && [ -z "$told" ] && { told=1; on_tap $tx $ty < /dev/null; };;
         1:330|3:57)
           case "$et:$ec:$ev" in 1:330:0|3:57:65535)
-            [ $down = 1 ] && { on_tap $tx $ty < /dev/null; down=0; };;
+            [ $down = 1 ] && [ -z "$told" ] && on_tap $tx $ty < /dev/null; down=0;;
           esac;;
       esac
     done <<EOF
@@ -2570,7 +2609,7 @@ while [ ! -f "$STOP" ]; do
     elif [ "$v" = "$was" ] && { [ "$v" = stopwatch ] || [ "$v" = timer ]; }; then VIEWAT=$(date +%s); tool_again; continue      # one of its buttons
     else VIEW=$v; VIEWAT=$(date +%s); case "$VIEW" in match:*) open_match "${VIEW#*:}";; esac; open_page "$VIEW"; fi
     echo "$VIEW" > "$VIEWCUR"
-    if [ "$was" = "$VIEW" ]; then refresh; else refresh flash; fi   # paging in the picker: no flash
+    show_page
     [ -n "$HOMELATE" ] && home_late
     PREPARE=1; SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
         log "view: $VIEW ($(( $(date +%s) - t0 )) s)"
@@ -2630,6 +2669,7 @@ while [ ! -f "$STOP" ]; do
   fi
   # Nothing else to do on the home screen: make the pages ready, one at a time.
   if [ "$VIEW" = main ] && [ -n "$PREPARE" ] && [ ! -f "$VIEWFLAG" ]; then prepare_page || PREPARE=""; fi
+  if [ "$VIEW" = calendar ] && [ -n "$PREPARE" ] && [ ! -f "$VIEWFLAG" ]; then prepare_month || PREPARE=""; fi
   [ -f "$VIEWFLAG" ] || nap
 done
 cleanup
