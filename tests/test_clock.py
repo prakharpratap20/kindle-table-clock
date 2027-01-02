@@ -658,6 +658,12 @@ class Cricket(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
             if k.kind == "text": self.assertLessEqual(k.top + k.px * .8, 1072); self.assertGreaterEqual(k.left, 0)
         return self.texts(c)
 
+    def test_innings_break(self):           # the target; what is needed per over only if the feed gives the overs
+        brk = lambda **kw: self.page(**dict(dict(state="in", away="", what="Innings break"), **kw))
+        t = brk(home="243"); self.assertIn("Target", t); self.assertIn("244", t); self.assertNotIn("Needed", t); self.assertNotIn("Numbers appear as the match goes on", t); self.assertIn("Fours", t); self.assertIn("Sixes", t)
+        t = brk(home="243/9 (50 ov)"); self.assertIn("4.88", t); self.assertIn("Needed", t); t = brk(home="99 (20.3/25 ov)"); self.assertIn("100", t); self.assertIn("4.00", t)
+        t = brk(home="243", kind="Test"); self.assertNotIn("Target", t)
+
     def test_pages(self):
         t = self.page(**self.CHASE)
         for x in ("187/3", "31.4 overs", "Zimbabwe 243", "India batting", "Gill", "54*", "60 balls", "Kohli", "3*", "1 ball", "Zimbabwe bowling", "Muzarabani", "2/38", "7 overs", "Raza", "8.4 overs",

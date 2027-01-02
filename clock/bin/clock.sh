@@ -1978,8 +1978,10 @@ EOF
       p=$(fitpx SEMI 130 660 "$t"); txt "$SEMI" "$p" $(( 878 - p * 516 / 1000 )) "$l" "$r" c "$t"
     done; return
   fi
-  x=$(grep '^X|' "$pg" 2>/dev/null); t=$(awk -v o="$o" -v all="$all" -v tg="$tg" -v r="$runs" -v x="$x" -v ty="$(echo "$2" | cut -d'|' -f12)" 'BEGIN {
-    split(o, q, "."); b = q[1] * 6 + q[2]; if (!b) exit; split(x, z, "|"); left = (ty == "Test") ? 0 : all * 6 - b; rr = sprintf("%.2f", r * 6 / b)
+  x=$(grep '^X|' "$pg" 2>/dev/null); t=$(awk -v o="$o" -v all="$all" -v tg="$tg" -v r="$runs" -v x="$x" -v ty="$(echo "$2" | cut -d'|' -f12)" -v now="$(echo "$2" | cut -d'|' -f8)" 'BEGIN {
+    split(o, q, "."); b = q[1] * 6 + q[2]; split(x, z, "|")
+    if (now ~ /^Innings/ && ty != "Test" && r > 0 && !tg) { print "Target|" r + 1; if (b) printf "Needed|%.2f\n", (r + 1) / all; if (x != "") { print "Fours|" z[2]; print "Sixes|" z[3] }; exit }
+    if (!b) exit; left = (ty == "Test") ? 0 : all * 6 - b; rr = sprintf("%.2f", r * 6 / b)
     if (tg > r) { print "To win|" tg - r; if (left > 0) print "Balls left|" left; print "Run rate|" rr; if (left > 0) printf "Needed|%.2f\n", (tg - r) * 6 / left; exit }
     print "Run rate|" rr; if (left > 0) print "Balls left|" left; if (x != "") { print "Fours|" z[2]; print "Sixes|" z[3]; if (left <= 0) print "Extras|" z[4] } }'); n=$(echo "$t" | grep -c .); i=0
   [ "$n" -gt 0 ] || { txt "$REG" 54 804 0 0 c "Numbers appear as the match goes on"; return; }
@@ -2554,6 +2556,7 @@ check_time() { # once an hour: correct the Kindle's time if two servers agree th
 if [ -n "$PREVIEW" ]; then
   [ -n "$PREVIEW_WEATHER" ] && update_weather >&2
   [ -n "$PREVIEW_WEATHER" ] && [ "$MATCHES" != off ] && update_matches >&2
+  [ -n "$PREVIEW_WEATHER" ] && [ "$MATCHES" != off ] && [ "$CRICKET" != off ] && update_cricket >&2
   case "$PREVIEW_VIEW" in league:*) update_tables;; match:*) update_tables; update_match "${PREVIEW_VIEW#*:}";; esac
   [ -n "$PREVIEW_SET" ] && echo "$PREVIEW_SET" >> "$WEATHER"   # e.g. "C=61 T=-10"
   [ -n "$PREVIEW_AGE" ] && echo $(( $(date +%s) - PREVIEW_AGE )) > "$WEATHER_OK"   # pretend the weather is this old
