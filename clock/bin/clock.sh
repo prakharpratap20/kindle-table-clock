@@ -71,6 +71,7 @@ READAT=/tmp/tableclock.readat            # "STORY PAGE" to show of them; no file
 NEWS_OK=$DIR/news_ok                       # when a news source last answered
 CALMONTH=/tmp/tableclock.calmonth         # the month the calendar shows, if not this one
 LISTED=/tmp/tableclock.listed             # the matches on the page with all matches, in that order
+NEWPAGES=/tmp/tableclock.newpages         # fetch_ahead -> main loop: there is something new to make ready
 LISTAT=/tmp/tableclock.listat             # when such a page was last compared with the scores
 BEAT=/tmp/tableclock.beat                # + -NAME: when a background loop last went round (see watch_over)
 HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
@@ -479,14 +480,14 @@ open_match() { # open_match MATCH-ID: before its page is shown; sets MID and MNE
   if [ -z "$_a" ] || { [ "$_a" -gt 90 ] && match_on "$1"; }; then rm -f "$MPAGE-$1" "$MPAGE-$1.at"            # an old score would be wrong
   elif match_on "$1"; then MNEXT=$(( $(date +%s) - _a + 60 )); elif [ "$_a" -lt 1800 ]; then MNEXT=$(( $(date +%s) - _a + 3600 )); fi
 }
-fetch_ahead() { # the pages of the matches on the home screen, so they open at once; during a match every minute, unless several take turns there
-  _sh=$(cat "$SHOWN" 2>/dev/null)
-  for x in $(echo "$_sh" | tr '|' ' '); do
-    _a=$(page_age "$x")
-    if match_on "$x"; then [ "$_sh" = "$SHWAS" ] || continue; elif [ -n "$_a" ] && [ "$_a" -lt 1700 ]; then continue; fi
+fetch_ahead() { # the pages of the matches on the home screen, so they open at once; during a match every minute
+  SHWAS=$(cat "$SHOWN" 2>/dev/null)
+  for x in $(echo "$SHWAS" | tr '|' ' '); do
+    _a=$(page_age "$x"); _l=1700; match_on "$x" && _l=45
+    [ -n "$_a" ] && [ "$_a" -lt $_l ] && continue
     update_match "$x" ahead      # its own files: the page may be opened meanwhile
+    touch "$NEWPAGES"
   done
-  SHWAS=$_sh
 }
 match_on() { # match_on MATCH-ID: has it started, and isn't it over?
   [ -n "$(awk -F'|' -v e="$1" -v now="$(date +%s)" '$16 == e && $5 != "post" && $1 <= now && now < $1 + 10800' "$MATCHFILE" 2>/dev/null)$(crick_line "$1" | awk -F'|' -v now="$(date +%s)" "$CRICK_ON"' on(now)')" ]
@@ -632,7 +633,10 @@ matches_loop() {
         if update_cricket; then cdue=$((now + MATCHES_EVERY)); else cdue=$((now + 600)); fi
       else update_cricket live; fi
     fi
-    fetch_ahead; sleep 60
+    fetch_ahead; left=12
+    while [ $left -gt 0 ] && [ ! -f "$STOP" ]; do       # a minute; when other matches take their turn on the home screen, their pages
+      sleep 5; left=$((left - 1)); x=""; { read -r x < "$SHOWN"; } 2>/dev/null; [ "$x" = "$SHWAS" ] || fetch_ahead
+    done
   done
 }
 local_time() { # local_time EPOCH -> "YYYY M D HHMM" in the clock's time zone
@@ -2225,8 +2229,10 @@ pic_key() { # pic_key VIEW: all that its page depends on; nothing if it is alway
     stopwatch) sw_state; [ "$SS_" = off ] && echo "$(date +%Y%m%d%H%M) $SV";;
     timer) timer_state; [ "$TS" != on ] && echo "$(date +%Y%m%d%H%M) $TS $TV $TM";;
     calendar) cal_month; echo "$(date +%Y%m%d) $CALY $CALM";;
-    matches|league:*) case "$LISTSHOWN" in ''|*"|Live|"*) ;; *) echo "$(date +%Y%m%d) $(echo "$LISTSHOWN" | cksum)";; esac;;      # after list_seen
-    match:*) _x=${1#*:}; [ -s "$MPAGE-$_x" ] && ! match_on "$_x" && echo "$(date +%Y%m%d) $(next_matches 1 "$_x" | cksum) $(cksum < "$MPAGE-$_x")";;
+    matches|league:*) [ -z "$LISTSHOWN" ] || echo "$(date +%Y%m%d) $(echo "$LISTSHOWN" | cksum)";;      # after list_seen
+    match:*) _x=${1#*:}; [ -s "$MPAGE-$_x" ] || return 0       # the lists, the page, and which of them is newer (see view_match)
+      _at=0; { read -r _at _ < "$MPAGE-$_x.at"; } 2>/dev/null; _ok=0; { read -r _ok < "$MATCHES_OK"; } 2>/dev/null; [ "${_at:-0}" -ge "${_ok:-0}" ]; _ok=$?
+      echo "$(date +%Y%m%d) $_ok $(next_matches 1 "$_x" | cksum) $(cat "$MATCHFILE" "$CRICKFILE" 2>/dev/null | awk -F'|' -v e="$_x" '$16 == e' | cksum) $(cksum < "$MPAGE-$_x")";;
     table:*) [ -s "$TABLES-${1#*:}" ] && cksum < "$TABLES-${1#*:}";;
     countdown) [ ! -f "$CDMONTH" ] && [ -s "$CDFILE" ] && echo "$(date +%Y%m%d) $(cat "$CDFILE")";;
   esac
@@ -2251,6 +2257,7 @@ open_page() { # draw a view, or copy its picture if nothing has changed since
   LISTREADY=""
 }
 prepare_page() { # on the home screen: make the picture of one page that has none; fails once all are ready
+  case $(date +%S) in 5[789]) return 0;; esac     # later: the time is about to change
   [ -n "$PREPQ" ] || prepare_queue
   while [ -n "$PREPQ" ]; do                       # the pages not yet looked at in this round
     [ -f "$VIEWFLAG" ] && return 1                # a tap goes first
@@ -2695,9 +2702,10 @@ while [ ! -f "$STOP" ]; do
   elif [ "$VIEW" = main ] && [ "$NEWS" != off ] && [ ! -s "$NEWSSHOWN" ] && [ -s "$NEWSFILE" ]; then   # the first news
     draw_news; refresh_news
   elif [ "$VIEW" = main ] && [ "$MATCHES" != off ] && { [ "$MATCHFILE" -nt "$MDRAWN" ] || [ "$CRICKFILE" -nt "$MDRAWN" ]; }; then
-    redraw_matches
+    redraw_matches; PREPARE=1; PREPQ=""
   fi
   # Nothing else to do on the home screen: make the pages ready, one at a time.
+  [ -f "$NEWPAGES" ] && { rm -f "$NEWPAGES"; PREPARE=1; PREPQ=""; }
   if [ "$VIEW" = main ] && [ -n "$PREPARE" ] && [ ! -f "$VIEWFLAG" ]; then prepare_page || PREPARE=""; fi
   if [ "$VIEW" = calendar ] && [ -n "$PREPARE" ] && [ ! -f "$VIEWFLAG" ]; then prepare_month || PREPARE=""; fi
   [ -f "$VIEWFLAG" ] || nap

@@ -475,11 +475,11 @@ class Matches(ClockTest):
         self.sh("fetch_ahead"); self.assertEqual(urls(), 2); self.assertTrue(page(77) and page(78)); self.assertIsNone(page(79)); self.assertNotIn("Loading...", self.texts(self.draw("draw_view match:77")))
         self.sh("fetch_ahead", "2026-12-31 06:50"); self.assertEqual(urls(), 2); self.sh("fetch_ahead", "2026-12-31 07:00"); self.assertEqual(urls(), 4)      # every half an hour
         self.assertEqual(page(77).split("\n")[0], str(epoch(self.NOW)))                                                         # the same page: nothing to draw again
-        self.sh("fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 4)                                                  # while it is on
-        self.sh("fetch_ahead; fetch_ahead; fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 8)                         # every minute if the same ones stay on the screen
-        self.sh('fetch_ahead; echo "79|78|" > "$SHOWN"; fetch_ahead', "2026-12-31 08:10"); self.assertEqual(urls(), 8); self.put("tmp/tableclock.matches", "77|78|")
+        self.sh("fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 6)                                                  # while it is on
+        self.sh("fetch_ahead; fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 6)                                      # every minute
+        self.sh('echo "79|78|" > "$SHOWN"; fetch_ahead', "2026-12-31 08:10"); self.assertEqual(urls(), 7); self.put("tmp/tableclock.matches", "77|78|")      # others take their turn
         for k in (77, 78): self.sh(f"rm -f $MPAGE-{k}*")
-        self.sh("fetch_ahead"); self.sh("fetch_ahead", "2026-12-31 07:00"); self.assertEqual(urls(), 12)
+        self.sh("fetch_ahead"); self.sh("fetch_ahead", "2026-12-31 07:00"); self.assertEqual(urls(), 11)
         wait = lambda k, now: int(self.sh(f"open_match {k}; echo $(( MNEXT > 0 ? MNEXT - $(date +%s) : 0 ))", now))
         self.assertEqual(wait(77, "2026-12-31 07:10"), 3000); self.assertEqual(wait(77, "2026-12-31 07:50"), 0); self.assertTrue(page(77) and page(78))      # shown, and fetched again if it is old
         self.assertEqual(wait(77, "2026-12-31 08:01"), 0); self.assertIsNone(page(77)); self.assertIsNone(self.get("tmp/tableclock/match-77.at"))      # from before the match
@@ -1193,9 +1193,17 @@ class Pictures(ClockTest):      # pages that are ready to be shown
         drawn = lambda v, now=None: len(self.run_(f"open_page {v}", now, eng)[0]) > 1
         self.assertTrue(drawn("match:77", "2026-12-31 19:30")); self.assertTrue(drawn("match:77", "2026-12-31 19:31")); self.assertTrue(drawn("matches", "2026-12-31 19:31"))           # the minutes left
         self.put("tmp/tableclock/matches", row(77, "Hull") + row(78)); self.assertTrue(drawn("matches")); self.assertTrue(drawn("match:77")); self.assertTrue(drawn("league:eng.1")); self.assertFalse(drawn("match:78"))
-        self.put("tmp/tableclock/matches", row(77, at=t - 50000, st="in") + row(78)); now = "2026-12-31 06:40"; self.put("tmp/tableclock/matches_ok", str(epoch(now)))      # a match is on: always drawn
-        for v in ("match:77", "matches", "league:eng.1"): self.run_(f"open_page {v}", now, eng); self.assertTrue(drawn(v, now), v)
+        # a match is on: ready until the score, the minute or its page changes
+        now = "2026-12-31 06:40"; on = lambda score, c: self.put("tmp/tableclock/matches", f"{t - 50000}|Leeds|Everton|true|in|{score}|0|{c}|20261231||||1:eng.1|11|22|77\n" + row(78))
+        ok = lambda s: self.put("tmp/tableclock/matches_ok", str(epoch(now) + s)); page = lambda *a: (self.put("summary-77.json", summary("in", *a)), self.sh("update_match 77", now)); on(0, "20'"); ok(-5); page(0, 0, "20'")
+        for v in ("match:77", "matches", "league:eng.1"): self.assertTrue(drawn(v, now), v); self.assertFalse(drawn(v, now), v)
+        on(0, "21'"); self.assertTrue(drawn("match:77", now)); self.assertTrue(drawn("matches", now)); self.assertTrue(drawn("league:eng.1", now)); on(1, "21'"); self.assertTrue(drawn("match:77", now)); self.assertTrue(drawn("matches", now)); self.assertFalse(drawn("matches", now))
+        self.assertFalse(drawn("match:77", now)); page(1, 0, "22'"); self.assertTrue(drawn("match:77", now)); self.assertIn("22'", self.get("fb")); self.assertFalse(drawn("match:77", now))
+        on(2, "23'"); ok(5); self.assertTrue(drawn("match:77", now)); self.assertIn("2 - 0", self.get("fb")); self.assertNotIn("22'", self.get("fb"))          # the list is newer than the page
         self.put("tmp/tableclock.matches", "78|"); self.run_("prepare_page", config=eng); self.assertNotIn("match:77", os.listdir(self.p("tmp/tableclock/pics"))); self.assertIn("match:78", os.listdir(self.p("tmp/tableclock/pics")))
+
+    def test_nothing_is_made_when_the_time_is_about_to_change(self):
+        for s, n in ((56, True), (57, False), (59, False), (60, True)): self.assertEqual(bool(self.run_(f"draw_all; rm -rf $PICS; : > $BOX/calls; FAKE_NOW=$((FAKE_NOW + {s})); prepare_page && echo later")[0]), n, s); self.assertEqual(self.out, "later")
 
     def test_the_months_beside_are_made_ready(self):
         for month, want in (("2026 12", {"2027-1", "2026-11"}), ("2027 1", {"2027-2", "2026-12"}), ("2027 5", {"2027-6", "2027-4"})):
