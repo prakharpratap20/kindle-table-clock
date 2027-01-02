@@ -127,9 +127,8 @@ layout() {
   NY=892; NH=174                                  # the news
   BOT=1066; [ "$NEWS" != off ] && BOT=882         # where the columns end
   CELL=120; CX=37; CP=480; CPH=$(( BOT - CP )); CSET=landscape
-  # Calendar rows this month (4-6) decide the size of the dates.
-  _y=$(date +%Y); _m=$(num "$(date +%m)")
-  ROWS=$(( ($(slot1 "$_y" "$_m") + $(mdays "$_y" "$_m") + 6) / 7 ))
+  # Calendar rows this month (4-6) decide the size of the dates. Not needed with matches, and slow for a tap.
+  [ "$MATCHES" != off ] || { _y=$(date +%Y); _m=$(num "$(date +%m)"); ROWS=$(( ($(slot1 "$_y" "$_m") + $(mdays "$_y" "$_m") + 6) / 7 )); }
   if [ "$MATCHES" != off ]; then                  # two matches; above them only this week, at the 4-row size
     LOGOS=$DIR/fonts/logos; LIVEW=108; CREST=92     # logos and crests are optional
     ROWS=4; CNPX=84; TODAY=104; CRH=104; CDPX=54; CDOW=486; CROW=556; CPH=212
@@ -448,24 +447,24 @@ parse_match() {
     }'
 }
 crick_line() { awk -F'|' -v e="$1" '$16 == e { print; exit }' "$CRICKFILE" 2>/dev/null; }      # crick_line MATCH-ID
-update_match() { # update_match MATCH-ID: fetch its page; the first line is the time of its last change
+update_match() { # update_match MATCH-ID [ahead]: fetch its page; the first line is the time of its last change
   _st=$(match_state "$1")
   l=$(crick_line "$1" | cut -d'|' -f5,17)
   if [ -n "$l" ]; then
-    fetch "http://site.api.espn.com/apis/site/v2/sports/cricket/${l#*|}/summary?event=$1" 2>/dev/null | parse_cricket_page "${l%|*}" > "$MPAGE-$1.new"
-    keep_page "$1"; return
+    fetch "http://site.api.espn.com/apis/site/v2/sports/cricket/${l#*|}/summary?event=$1" 2>/dev/null | parse_cricket_page "${l%|*}" > "$MPAGE-$1.${2:-new}"
+    keep_page "$1" "$2"; return
   fi
   l=$(awk -F'|' -v e="$1" '$16 == e { print substr($13, index($13, ":") + 1), $14; exit }' "$MATCHFILE" 2>/dev/null)
   [ -n "$l" ] || return 1
-  fetch "http://site.api.espn.com/apis/site/v2/sports/soccer/${l% *}/summary?event=$1" 2>/dev/null | parse_match "${l#* }" > "$MPAGE-$1.new"
-  keep_page "$1"
+  fetch "http://site.api.espn.com/apis/site/v2/sports/soccer/${l% *}/summary?event=$1" 2>/dev/null | parse_match "${l#* }" > "$MPAGE-$1.${2:-new}"
+  keep_page "$1" "$2"
 }
-keep_page() { # keep_page MATCH-ID: take over what was fetched, if there is something new; -ID.at is when, and the state of the match (_st)
-  if [ -s "$MPAGE-$1.new" ]; then
-    if [ "$(sed 1d "$MPAGE-$1" 2>/dev/null)" != "$(cat "$MPAGE-$1.new")" ]; then { date +%s; cat "$MPAGE-$1.new"; } > "$MPAGE-$1.tmp" && mv "$MPAGE-$1.tmp" "$MPAGE-$1"; fi
+keep_page() { # keep_page MATCH-ID [ahead]: take over what was fetched, if there is something new; -ID.at is when, and the state of the match (_st)
+  if [ -s "$MPAGE-$1.${2:-new}" ]; then
+    if [ "$(sed 1d "$MPAGE-$1" 2>/dev/null)" != "$(cat "$MPAGE-$1.${2:-new}")" ]; then { date +%s; cat "$MPAGE-$1.${2:-new}"; } > "$MPAGE-$1.${2:-new}2" && mv "$MPAGE-$1.${2:-new}2" "$MPAGE-$1"; fi
     echo "$(date +%s) $_st" > "$MPAGE-$1.at"
   fi
-  rm -f "$MPAGE-$1.new"
+  rm -f "$MPAGE-$1.${2:-new}"
 }
 match_state() { # match_state MATCH-ID -> pre, in or post, and "on" while it is being played
   _x=$(awk -F'|' -v e="$1" '$16 == e { print $5; exit }' "$MATCHFILE" "$CRICKFILE" 2>/dev/null); match_on "$1" && _x=${_x}on; echo "$_x"
@@ -479,11 +478,14 @@ open_match() { # open_match MATCH-ID: before its page is shown; sets MID and MNE
   if [ -z "$_a" ] || { [ "$_a" -gt 90 ] && match_on "$1"; }; then rm -f "$MPAGE-$1" "$MPAGE-$1.at"            # an old score would be wrong
   elif match_on "$1"; then MNEXT=$(( $(date +%s) - _a + 60 )); elif [ "$_a" -lt 1800 ]; then MNEXT=$(( $(date +%s) - _a + 3600 )); fi
 }
-fetch_ahead() { # the pages of the matches on the home screen, so they open at once; not during a match, when they are soon out of date
-  for x in $(tr '|' ' ' < "$SHOWN" 2>/dev/null); do
-    match_on "$x" && continue
-    _a=$(page_age "$x"); [ -n "$_a" ] && [ "$_a" -lt 1700 ] || update_match "$x"
+fetch_ahead() { # the pages of the matches on the home screen, so they open at once; during a match every minute, unless several take turns there
+  _sh=$(cat "$SHOWN" 2>/dev/null)
+  for x in $(echo "$_sh" | tr '|' ' '); do
+    _a=$(page_age "$x")
+    if match_on "$x"; then [ "$_sh" = "$SHWAS" ] || continue; elif [ -n "$_a" ] && [ "$_a" -lt 1700 ]; then continue; fi
+    update_match "$x" ahead      # its own files: the page may be opened meanwhile
   done
+  SHWAS=$_sh
 }
 match_on() { # match_on MATCH-ID: has it started, and isn't it over?
   [ -n "$(awk -F'|' -v e="$1" -v now="$(date +%s)" '$16 == e && $5 != "post" && $1 <= now && now < $1 + 10800' "$MATCHFILE" 2>/dev/null)$(crick_line "$1" | awk -F'|' -v now="$(date +%s)" "$CRICK_ON"' on(now)')" ]
@@ -1769,8 +1771,9 @@ EOF
   IFS='|' read -r _ hn an _ _ hs as c _ <<EOF
 $(awk -F'|' -v e="$1" '$16 == e' "$MATCHFILE")
 EOF
-  # The page can be newer than the list of matches.
-  st=""; x=$(grep '^H|' "$pg" 2>/dev/null)
+  # The page can be newer than the list of matches, or older.
+  st=""; x=$(grep '^H|' "$pg" 2>/dev/null); _at=0; { read -r _at _ < "$pg.at"; } 2>/dev/null; _ok=$(cat "$MATCHES_OK" 2>/dev/null)
+  [ "${_at:-0}" -ge "${_ok:-0}" ] || { [ "$day" = Live ] && x=""; }
   case $x in "H|in|"*|"H|post|"*) IFS='|' read -r _ st hs as c <<EOF
 $x
 EOF
@@ -2253,6 +2256,7 @@ prepare_page() { # on the home screen: make the picture of one page that has non
 make_page() { # make_page VIEW: its picture, unless there is one (then it fails); nothing is shown
   page_key "$1"; [ -n "$PK" ] || return 1
   pic_ready "$PN" "$PK" && return 1
+  _free=$(df -k "$DIR" 2>/dev/null | awk 'END { print $(NF - 2) }'); [ "${_free:-99999}" -ge 12000 ] || return 1      # pictures take 1.5 MB each of the memory disk
   pic_save back || return 1
   ( draw_view "$1" )                              # not shown: there is no refresh. In a subshell, so its variables stay there
   pic_save "$PN" && echo "$PK" > "$PICS/$PN.key"

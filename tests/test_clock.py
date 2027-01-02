@@ -463,6 +463,11 @@ class Matches(ClockTest):
         self.assertIn("This match is over", self.texts(self.draw("draw_view match:78")))
         for now, want in (("2026-12-31 05:19", "no"), ("2026-12-31 05:20", "yes"), ("2026-12-31 08:21", "no")): self.assertEqual(self.sh("match_on 77 && echo yes || echo no", now), want)
 
+    def test_the_newer_score_counts(self):        # of the list, here 2 - 1, and of the page, 1 - 0
+        self.live_page(summary("in", 1, 0, "58'")); view = lambda: self.texts(self.draw("draw_view match:77"))
+        self.assertIn("1 - 0", view()); self.assertIn("58'", view())
+        self.put("tmp/tableclock/matches_ok", str(epoch(self.NOW) + 20)); t = view(); self.assertIn("2 - 1", t); self.assertIn("60'", t); self.assertNotIn("1 - 0", t); self.assertNotIn("Statistics appear as the match goes on", t)
+
     def test_pages_are_fetched_ahead(self):
         t = epoch("2026-12-31 08:00"); row = lambda k, st="pre": f"{t}|Leeds|Everton|true|{st}||||20261231||||1:eng.1|11|22|{k}\n"; page = lambda k: self.get(f"tmp/tableclock/match-{k}")
         for k in (77, 78, 79): self.put(f"summary-{k}.json", summary("pre"))
@@ -470,7 +475,11 @@ class Matches(ClockTest):
         self.sh("fetch_ahead"); self.assertEqual(urls(), 2); self.assertTrue(page(77) and page(78)); self.assertIsNone(page(79)); self.assertNotIn("Loading...", self.texts(self.draw("draw_view match:77")))
         self.sh("fetch_ahead", "2026-12-31 06:50"); self.assertEqual(urls(), 2); self.sh("fetch_ahead", "2026-12-31 07:00"); self.assertEqual(urls(), 4)      # every half an hour
         self.assertEqual(page(77).split("\n")[0], str(epoch(self.NOW)))                                                         # the same page: nothing to draw again
-        self.sh("fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 4)                                                  # not while it is on
+        self.sh("fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 4)                                                  # while it is on
+        self.sh("fetch_ahead; fetch_ahead; fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 8)                         # every minute if the same ones stay on the screen
+        self.sh('fetch_ahead; echo "79|78|" > "$SHOWN"; fetch_ahead', "2026-12-31 08:10"); self.assertEqual(urls(), 8); self.put("tmp/tableclock.matches", "77|78|")
+        for k in (77, 78): self.sh(f"rm -f $MPAGE-{k}*")
+        self.sh("fetch_ahead"); self.sh("fetch_ahead", "2026-12-31 07:00"); self.assertEqual(urls(), 12)
         wait = lambda k, now: int(self.sh(f"open_match {k}; echo $(( MNEXT > 0 ? MNEXT - $(date +%s) : 0 ))", now))
         self.assertEqual(wait(77, "2026-12-31 07:10"), 3000); self.assertEqual(wait(77, "2026-12-31 07:50"), 0); self.assertTrue(page(77) and page(78))      # shown, and fetched again if it is old
         self.assertEqual(wait(77, "2026-12-31 08:01"), 0); self.assertIsNone(page(77)); self.assertIsNone(self.get("tmp/tableclock/match-77.at"))      # from before the match
@@ -1195,6 +1204,10 @@ class Pictures(ClockTest):      # pages that are ready to be shown
             self.assertEqual({x[9:] for x in os.listdir(self.p("tmp/tableclock/pics")) if x.startswith("calendar") and "key" not in x} - {month.replace(" ", "-")}, want)
         calls, fb = self.run_("cal_tap 1400 60; open_page calendar"); self.assertEqual(calls, []); self.assertIn("June 2027", fb)
         os.remove(self.p("tmp/tableclock.calmonth")); self.run_("prepare_page"); self.assertFalse([x for x in os.listdir(self.p("tmp/tableclock/pics")) if x.startswith("calendar-2027")])
+
+    def test_no_pictures_when_memory_is_short(self):
+        for free, n in ((11000, "0"), (12000, "4")):
+            self.stub("df", f'echo "Filesystem 1K-blocks Used Available Use% Mounted on"; echo "tmpfs 65536 1 {free} 50% /var"'); self.run_("draw_all; n=0; while prepare_page; do n=$((n + 1)); done; echo $n"); self.assertEqual(self.out, n)
 
     def test_page_changes_flash_now_and_then(self):
         kinds = lambda config="": ["flash" if "|-f|" in c else "fast" if "DU" in c else "full" for c in self.run_("for i in 1 2 3 4 5 6 7; do show_page; done", config=config)[0]]
