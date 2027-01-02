@@ -2273,7 +2273,8 @@ prepare_queue() {
   PREPQ="weather holidays countdown calendar "; _m=""
   [ "$MATCHES" = off ] || {
     _m=$(tr '|' ' ' < "$SHOWN" 2>/dev/null); for _v in $_m; do PREPQ="${PREPQ}match:$_v "; done; PREPQ="${PREPQ}matches "
-    for _v in $MATCHES; do PREPQ="${PREPQ}table:$_v "; [ -s "$TABLES-$_v" ] && PREPQ="${PREPQ}league:$_v "; done; }
+    for _v in $MATCHES; do PREPQ="${PREPQ}table:$_v "; [ -s "$TABLES-$_v" ] && PREPQ="${PREPQ}league:$_v "; done
+    for _v in $(tr '|' ' ' < "$AHEAD" 2>/dev/null); do case " $_m " in *" $_v "*) ;; *) _m="$_m $_v"; PREPQ="${PREPQ}match:$_v ";; esac; done; }      # the others on the page with all matches
   PREPQ="${PREPQ}months time stopwatch timer "    # the month after; the last three every minute
   _y=$(date +%Y); _n=$(num "$(date +%m)"); _m="$_m calendar-$_y-$_n calendar-$(( _y + _n / 12 ))-$(( _n % 12 + 1 ))"
   for _v in "$PICS"/match:*.key "$PICS"/calendar-*.key; do   # those of other matches and months go

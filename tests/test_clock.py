@@ -1196,9 +1196,9 @@ class Pictures(ClockTest):      # pages that are ready to be shown
     def test_match_pages_are_made_ready_too(self):
         t = epoch("2026-12-31 20:00"); eng = "MATCHES=eng.1"; row = lambda k, h="Leeds", at=t, st="pre": f"{at}|{h}|Everton|true|{st}||||20261231||||1:eng.1|11|22|{k}\n"
         self.put("standings.json", standings(20)); self.put("tmp/tableclock/matches", row(77) + row(78) + row(79)); self.put("tmp/tableclock/matches_ok", str(epoch(self.NOW)))
-        for k in (77, 78): self.put(f"summary-{k}.json", summary("pre"))
-        ready = 'n=0; while prepare_page; do n=$((n + 1)); [ "$(cksum < "$FB")" = "$h" ] || echo differs; done; echo $n'; self.run_('update_tables; draw_all; fetch_ahead; h=$(cksum < "$FB")\n' + ready, config=eng); self.assertEqual(self.out, "13")
-        for v in ("match:77", "match:78", "matches", "league:eng.1"):
+        for k in (77, 78, 79): self.put(f"summary-{k}.json", summary("pre"))
+        ready = 'n=0; while prepare_page; do n=$((n + 1)); [ "$(cksum < "$FB")" = "$h" ] || echo differs; done; echo $n'; self.run_('update_tables; draw_all; fetch_ahead; h=$(cksum < "$FB")\n' + ready, config=eng); self.assertEqual(self.out, "14")
+        for v in ("match:77", "match:78", "match:79", "matches", "league:eng.1"):
             calls, a = self.run_(f'open_match 77; LISTSHOWN=; rm -f "$LISTED"; open_page {v}; [ "$MPT" ] && echo page; echo "$LISTSHOWN" | grep -c Everton; cat "$LISTED" 2>/dev/null', config=eng); self.assertEqual(calls, [], v)
             self.assertEqual(self.out.split(), {"matches": ["3", "77", "78", "79"], "league:eng.1": ["3"]}.get(v, ["page", "0"])); self.run_(f"draw_view {v}", config=eng); self.assertEqual(self.get("fb"), a, v)      # the very same page
         drawn = lambda v, now=None: len(self.run_(f"open_page {v}", now, eng)[0]) > 1
@@ -1211,7 +1211,7 @@ class Pictures(ClockTest):      # pages that are ready to be shown
         on(0, "21'"); self.assertTrue(drawn("match:77", now)); self.assertTrue(drawn("matches", now)); self.assertTrue(drawn("league:eng.1", now)); on(1, "21'"); self.assertTrue(drawn("match:77", now)); self.assertTrue(drawn("matches", now)); self.assertFalse(drawn("matches", now))
         self.assertFalse(drawn("match:77", now)); page(1, 0, "22'"); self.assertTrue(drawn("match:77", now)); self.assertIn("22'", self.get("fb")); self.assertFalse(drawn("match:77", now))
         on(2, "23'"); ok(5); self.assertTrue(drawn("match:77", now)); self.assertIn("2 - 0", self.get("fb")); self.assertNotIn("22'", self.get("fb"))          # the list is newer than the page
-        self.put("tmp/tableclock.matches", "78|"); self.run_("prepare_page", config=eng); self.assertNotIn("match:77", os.listdir(self.p("tmp/tableclock/pics"))); self.assertIn("match:78", os.listdir(self.p("tmp/tableclock/pics")))
+        self.put("tmp/tableclock.matches", "78|"); self.put("tmp/tableclock.ahead", "79|78|"); self.run_("prepare_page", config=eng); self.assertNotIn("match:77", os.listdir(self.p("tmp/tableclock/pics"))); self.assertIn("match:78", os.listdir(self.p("tmp/tableclock/pics")))
 
     def test_nothing_is_made_when_the_time_is_about_to_change(self):
         for s, n in ((56, True), (57, False), (59, False), (60, True)): self.assertEqual(bool(self.run_(f"draw_all; rm -rf $PICS; : > $BOX/calls; FAKE_NOW=$((FAKE_NOW + {s})); prepare_page && echo later")[0]), n, s); self.assertEqual(self.out, "later")
