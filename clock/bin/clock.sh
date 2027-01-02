@@ -1393,7 +1393,9 @@ tick() { # every round of the main loop: moves the stopwatch and the timer on; f
         FLASHES=$(( ${FLASHES:-0} + 1 )); FLASHAT=$(( NOWT + (FLASHES < 300 ? 10 : 100) ))
         if [ $(( FLASHES % 2 )) = 1 ]; then view_timeup white; else view_timeup; fi; refresh fast
       fi;;
-    main) if [ "$TS" = on ]; then timer_left; [ "Timer $CT" = "$BADGE" ] || { draw_badge; refresh fast "$BDY" 414 480 66; }; fi
+    main) _b=off; [ "$TS" != set ] && _b=on; [ -n "$BADGE" ] && _b=$_b.; [ "$SS_" = on ] && _b=$_b-on; [ -n "$SWBADGE" ] && _b=$_b.
+      case $_b in off|on.|off-on.|on.-on.) ;; *) draw_time; refresh_time; return 0;; esac          # one has come or gone: the date makes room
+      if [ "$TS" = on ]; then timer_left; [ "Timer $CT" = "$BADGE" ] || { draw_badge; refresh fast "$BDY" 414 480 66; }; fi
       if [ "$SS_" = on ]; then sw_time; [ "$CT" = "$SWBADGE" ] || { draw_swbadge; refresh fast "$BDY" 414 480 66; }; fi;;
   esac
   return 0

@@ -1328,6 +1328,15 @@ class Tools(ClockTest):         # the stopwatch and the timer
         calls = self.draw('UPTIME="$BOX/uptime"; VIEW=timeup; FLASHAT=0; for i in 1 2 3; do tick; FLASHAT=0; done'); self.assertEqual([c.color for c in calls if c.kind == "box"], ["WHITE", "BLACK", "WHITE"])
         self.assertEqual(self.tap("timeup", 5, 5), "main"); self.assertEqual(self.get(self.TM), "set 0 10\n"); self.assertEqual(self.run_(f"VIEW=main; {tick}"), "0")
 
+    def test_the_date_makes_room_for_a_badge(self):
+        self.up(1000); on, off = (self.SW, "on 9000\n"), (self.SW, "off 0\n"); ton, tset = (self.TM, "on 14000 5\n"), (self.TM, "set 0 5\n")
+        def go(before, after):       # is the line with the date drawn anew?
+            for f, v in before: self.put(f, v)
+            new = "; ".join(f"echo '{v.strip()}' > \"$BOX/{f}\"" for f, v in after) or ":"
+            return sum("calendar.png" in " ".join(c.args) for c in self.draw(f'UPTIME="$BOX/uptime"; VIEW=main; layout; draw_time; {new}; tick')) > 1
+        for before, after, want in (([off, tset], [], 0), ([off, tset], [on], 1), ([on, tset], [], 0), ([on, tset], [off], 1), ([on, tset], [ton], 1), ([on, ton], [], 0), ([on, ton], [off], 1), ([off, ton], [], 0), ([off, ton], [tset], 1)):
+            self.assertEqual(go(before, after), bool(want), (before, after))
+
     def test_seconds_count_only_where_they_show(self):
         def n(ts, ss, sv): return self.sh(f'for v in main stopwatch timer timeup time weather calendar; do VIEW=$v TS={ts} SS_={ss} SV={sv}; seconds_run && echo $v; done; true').split()
         self.assertEqual(n("set", "off", 0), ["timeup"]); self.assertEqual(n("on", "off", 0), ["main", "timer", "timeup"]); self.assertEqual(n("off", "off", 50), ["timeup"])
