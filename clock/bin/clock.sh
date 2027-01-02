@@ -2307,12 +2307,11 @@ readev() { # print "type code value" for one 16-byte input_event from fd 3
   [ $# -ge 8 ] && echo "$5 $6 $7" 2>/dev/null   # quiet if the clock that started us is gone
 }
 on_tap() { # $1,$2 raw touch position
-  tx=$1; ty=$2
-  log "touch raw=$tx,$ty"
+  tx=$1; ty=$2                           # what is not needed to act on the tap waits until after it: each program started takes time
   if [ -n "$POWERDEV" ]; then             # the power button exits, so taps open views
-    now=$(date +%s); [ $((now - START)) -ge 3 ] || return
+    [ -n "$TAPOK" ] || { now=$(date +%s); [ $((now - START)) -ge 3 ] || return; TAPOK=1; }
     sx=$(( 1447 - ty )); sy=$tx           # raw touch is in upright-portrait pixels
-    cur=$(cat "$VIEWCUR" 2>/dev/null)
+    cur=""; { read -r cur < "$VIEWCUR"; } 2>/dev/null
     if [ "$cur" = countdown ]; then        # the picker: step months, or pick a day
       cd_geom; set -- $(cd_hit "$sx" "$sy")
       if [ ! -f "$CDMONTH" ] && countdown; then       # not the picker yet: its left button opens it
@@ -2348,10 +2347,11 @@ set -- main; [ "$sy" -ge 930 ] && [ "$sx" -lt 724 ] && set -- change
       [ "$v" = countdown ] && rm -f "$CDMONTH"
       [ "$v" = calendar ] && rm -f "$CALMONTH"
     fi
-    log "tap at $sx,$sy -> ${v:-nothing}"
     [ -n "$v" ] && { echo "$v" > "$VIEWFLAG.$$" && mv "$VIEWFLAG.$$" "$VIEWFLAG"; wake; }
+    log "tap at $sx,$sy -> ${v:-nothing} (raw $tx,$ty)"
     return
   fi
+  log "touch raw=$tx,$ty"
   now=$(date +%s); [ $((now - START)) -ge 10 ] || return
   keep=""
   for t in $seen; do [ $((now - t)) -lt 5 ] && keep="$keep $t"; done
@@ -2627,7 +2627,7 @@ while [ ! -f "$STOP" ]; do
     show_page
     [ -n "$HOMELATE" ] && home_late
     PREPARE=1; PREPQ=""; SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
-        log "view: $VIEW ($(( $(date +%s) - t0 )) s)"
+    log "view: $VIEW ($(( $(date +%s) - t0 )) s)"
   fi
   tick || continue
   # The page of a match: fetch it in the background, and draw it when it arrives. While the
