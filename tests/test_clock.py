@@ -106,8 +106,19 @@ class Calendar(ClockTest):
                 self.assertTrue(os.path.exists(f"{CLOCK}/fonts/today/{s}-{d}.png"), (s, d))
 
     def test_full_screen_view(self):
-        t = self.texts(self.draw("draw_view calendar", now="2027-01-10 10:00", config="HOLIDAYS=india"))
-        self.assertIn("January 2027", t); self.assertIn("31", t); self.assertIn("Republic", " ".join(t))
+        t = self.texts(self.draw("draw_view calendar", now="2027-01-10 10:00", config="HOLIDAYS=india; WEEK_START=mon"))
+        self.assertEqual(t[:3], ["←", "January 2027", "→"]); self.assertEqual(t[3:10], "Mon Tue Wed Thu Fri Sat Sun".split())
+        self.assertEqual([x for x in t[10:] if x.isdigit()], [str(d) for d in range(1, 32)]); i = t.index("26"); self.assertEqual(t[i + 1:i + 3], ["Republic", "Day"])
+
+    def test_today_in_the_full_screen_view(self):
+        for now, month, want in (("2027-01-10 10:00", "", ["10"]), ("2027-01-26 10:00", "", ["26", "Republic", "Day"]), ("2027-01-10 10:00", "2027 2", []), ("2027-01-10 10:00", "2026 1", [])):
+            self.put("tmp/tableclock.calmonth", month + "\n") if month else None
+            c = self.draw("draw_view calendar", now, "HOLIDAYS=india; WEEK_START=mon"); self.assertEqual([x.text for x in c if x.kind == "text" and "-h" in x.args][1:], want)
+
+    def test_other_months(self):
+        tap = lambda x, y: (self.sh(f"cal_tap {x} {y}", now="2026-12-10 10:00"), self.get("tmp/tableclock.calmonth"))
+        for x, want in ((1400, "2027 1"), (1400, "2027 2"), (100, "2027 1"), (100, "2026 12"), (100, "2026 11")): self.assertEqual(tap(x, 60), ("calendar", want + "\n"))
+        self.assertIn("November 2026", self.texts(self.draw("draw_view calendar"))); self.assertEqual(tap(700, 60)[0], "main"); self.assertEqual(tap(100, 300)[0], "main")
 
 
 class Holidays(ClockTest):
@@ -200,8 +211,7 @@ class Matches(ClockTest):
     def test_screen_and_view(self):
         self.fixtures(("2027-01-01 20:00", "Leeds", "Everton"), ("2027-01-02 12:30", "Brighton", "Man Utd"), ("2027-01-02 15:00", "Arsenal", "Ipswich"))
         t = self.texts(self.draw()); self.assertEqual(t[-4:], ["Leeds v Everton", "Tomorrow  ·  8:00 PM", "Brighton v Man Utd", "Sat 2 Jan  ·  12:30 PM"])
-        t = self.texts(self.draw("draw_view matches")); self.assertIn("Arsenal v Ipswich", t)
-        self.assertEqual(t.count("Sat 2 Jan"), 1)
+        t = self.texts(self.draw("draw_view matches")); self.assertEqual(t, ["8:00 PM", "Tomorrow", "Leeds", "Everton", "12:30 PM", "Sat 2 Jan", "Brighton", "Man Utd", "3:00 PM", "Sat 2 Jan", "Arsenal", "Ipswich"])
 
     PLAYING = ("2026-12-31T06:00Z", "Leeds", "Everton", "in", True, 1, 0, "28'", "STATUS_FIRST_HALF")
 
@@ -321,7 +331,7 @@ class Matches(ClockTest):
         t = epoch("2026-12-31 20:00"); crests = lambda c: [x for x in c if x.kind == "image" and "/teams/" in x.file]
         for who in (("A", "B"), ("Nottm Forest", "Bournemouth")):
             self.put(self.FILE, f"{t}|{who[0]}|{who[1]}|true|pre||||20261231||||1:eng.1|11|22\n")
-            for what, font, lo, hi, d, z in (("draw_all", "SEMI", 24, 890, "teams/92", 92), ("draw_view matches", "MED", 620, 1302, "teams", 52)):
+            for what, font, lo, hi, d, z in (("draw_all", "SEMI", 24, 890, "teams/92", 92),):
                 f = lambda n: f"tmp/tableclock/fonts/logos/{d}/{n}.png"
                 for n in ("11", "22"):
                     if os.path.exists(self.p(f(n))): os.remove(self.p(f(n)))
@@ -422,7 +432,7 @@ class Matches(ClockTest):
         many = [(11, "goal", "Trent Alexander-Arnold", f"{5 * k + 1}'") for k in range(16)]
         for ev, px in ((few, 60), (two, 60), (late, 38), (many, 38)):
             c = self.live_page(summary("in", 9, 9, "90'+9'", events=ev)); self.on_screen(c)
-            n = [k for k in c if k.kind == "text" and k.px in (60, 46, 38) and 340 < k.top < 656 and k.text != "League table"]
+            n = [k for k in c if k.kind == "text" and k.px in (60, 46, 38) and 340 < k.top < 656 and k.text not in ("League table", "All matches")]
             self.assertEqual(len(n), len(ev)); self.assertEqual({k.px for k in n}, {px})
             box = [(k.left, k.top, k.left + int(self.sh(f'textw MED {k.px} "{k.text}"')), k.top + k.px) for k in n]
             box += [(k.x, k.y, k.x + 34, k.y + 34) for k in c if k.kind == "image" and k.file.endswith("ball.png")] if ev is not late else []
@@ -460,13 +470,32 @@ class Matches(ClockTest):
                             (row("A", "2:eng.1") + row("B", "2:eng.1"), "matches\nmatches\ncalendar"), ("", "matches\nmatches\ncalendar")):
             self.put(self.FILE, lines); self.assertEqual(self.sh(tap, config=self.TWO), want)
 
+    def many(self, n=8, league="eng.1"):      # one being played, one over, and the rest still to come
+        t = epoch("2026-12-31 06:00"); row = lambda t, h, a, rest, k: f"{t}|{h}|{a}|true|{rest}|20261231||||1:{league}|{k}|{k + 20}|{70 + k}\n"
+        self.put(self.FILE, row(t, "Nottm Forest", "Bournemouth", "in|10|0|67'", 1) + "".join(row(t + 3600 * k, "Bournemouth", "Nottm Forest", "pre|||", k) for k in range(2, n + 1)))
+        self.put("tmp/tableclock/matches_ok", str(t + 1800))
+
+    def test_all_matches(self):
+        self.many(); t = self.texts(self.draw("draw_view matches")); self.assertEqual(t[:4], ["10 - 0", "67'", "Nottm Forest", "Bournemouth"]); self.assertEqual(len(t), 32); self.assertIn("8:00 AM", t)
+        for x, y, v in ((10, 10, 71), (1400, 200, 72), (300, 300, 73), (1400, 1060, 78)):
+            self.put("tmp/tableclock.viewcur", "matches"); self.sh(f"POWERDEV=x; START=0; on_tap {y} {1447 - x}"); self.assertEqual(self.get("tmp/tableclock.view").strip(), f"match:{v}")
+        self.many(3); self.draw("draw_view matches"); self.sh("POWERDEV=x; START=0; on_tap 1000 700"); self.assertEqual(self.get("tmp/tableclock.view").strip(), "main")
+        t = self.texts(self.draw("FAKE_NOW=$((FAKE_NOW + 3600)); draw_view matches")); self.assertIn("Starts in", t); self.assertIn("30 min", t)
+
+    def test_lists_follow_the_scores(self):       # the page with all matches and that of a league
+        for view in ("matches", "league:eng.1"):
+            self.many(); self.put("calls", ""); go = f'refresh() {{ echo "refresh $1"; }}; VIEW={view}; VIEWAT=0; draw_view $VIEW; list_again 0630; '
+            self.assertEqual(self.sh(go + 'echo "$VIEWAT"; list_again 0630; list_again 0631').splitlines(), [str(epoch(self.NOW))])       # nothing new; it stays during a match
+            self.assertEqual(self.sh(go + "/bin/sleep 1; sed -i.x 's/|10|0|/|10|1|/' \"$MATCHFILE\"; list_again 0630; list_again 0630; grep -c '10 - 1' \"$BOX/calls\"").splitlines(), ["refresh ", "1"])
+            self.put(self.FILE, self.get(self.FILE).split("\n", 1)[1]); self.assertEqual(self.sh(go + 'echo "$VIEWAT"'), "0")
+
     def test_button_to_the_table(self):
         self.live_page(summary(events=[(11, "goal", f"Player Number {i}", f"{i}'") for i in range(8)]))
         for page in (self.draw("draw_view match:77"), self.live_page(summary("pre"))):
             b, = [c for c in page if c.text == "League table"]; self.assertEqual(b.top, 1010)
             for c in page:
                 if c.kind == "text" and c.top < 1000: self.assertLessEqual(c.top + c.px, 1012, c.args)       # nothing over the button
-        for x, y, v in ((200, 1030, "league:eng.1"), (200, 900, "main"), (900, 1030, "main")):
+        for x, y, v in ((200, 1030, "league:eng.1"), (200, 900, "main"), (900, 1030, "main"), (500, 1030, "matches"), (500, 900, "main")):
             self.put("tmp/tableclock.viewcur", "match:77"); self.sh(f'POWERDEV=x; START=0; on_tap {y} {1447 - x}'); self.assertEqual(self.get("tmp/tableclock.view").strip(), v)
 
     def test_countdown_in_the_last_hour(self):
@@ -497,12 +526,12 @@ class Matches(ClockTest):
         fonts = self.p("tmp/tableclock/fonts"); src = os.path.realpath(fonts); os.remove(fonts); os.makedirs(fonts + "/logos")
         for n in os.listdir(src): os.symlink(os.path.join(src, n), os.path.join(fonts, n))
         for n in ("eng.1", "uefa.champions"):
-            for v in ("", "-mini"): self.put(f"tmp/tableclock/fonts/logos/{n}{v}.png", "")
+            for v in ("", "-mini", "-tiny"): self.put(f"tmp/tableclock/fonts/logos/{n}{v}.png", "")
         t = epoch("2026-12-31 20:00"); row = lambda h, l: f"{t}|{h}|X|true|pre||||20261231||||{l}\n"
         logos = lambda c: [os.path.basename(x.file) for x in c if x.kind == "image" and "/logos/" in x.file]
         self.put(self.FILE, row("A", "1:uefa.champions") + row("B", "2:eng.1"))
         self.assertEqual(logos(self.draw(config=self.TWO)), ["uefa.champions-mini.png", "eng.1-mini.png"])
-        self.assertEqual(logos(self.draw("draw_view matches", config=self.TWO)), ["uefa.champions-mini.png", "eng.1-mini.png"])
+        self.assertEqual(logos(self.draw("draw_view matches", config=self.TWO)), ["uefa.champions-tiny.png", "eng.1-tiny.png"])
         self.put(self.FILE, row("A", "1:uefa.champions") + row("B", "1:uefa.champions"))
         self.assertEqual(logos(self.draw(config=self.TWO)), ["uefa.champions-mini.png"] * 2)
 
@@ -613,7 +642,7 @@ class Cricket(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
         for x in ("India 187/3", "31.4 ov", "57 to beat Zimbabwe"): self.assertIn(x, t)
         self.assertIn("live.png", self.images(c)); self.assertEqual(self.get("tmp/tableclock.matches").split("|")[0], "900")
         self.assertEqual(self.sh("match_on 900 && echo on"), "on"); self.assertEqual(self.sh("match_on 900 || echo off", "2027-01-01 20:00"), "off")
-        self.assertIn("India 187/3", self.texts(self.draw("draw_view matches")))
+        c = self.draw("draw_view matches"); self.assertIn("India 187/3", self.texts(c)); self.assertTrue(any(x.startswith("Live  ·  ") for x in self.texts(c)))
 
 
 def drop_top(calls): return next(c.y for c in calls if c.kind == "image" and "drop" in c.file)      # where the line below the temperature begins
@@ -1215,11 +1244,34 @@ class Tools(ClockTest):         # the stopwatch and the timer
         for now in ("2026-12-31 06:30", "2026-09-30 22:58"):
             self.put(self.TM, "set 0 10\n"); self.assertFalse([t for t in self.texts(self.draw(go + "draw_time", now, on)) if "Timer" in t])
             for state, want in (("on 14620 10", "Timer 07:42"), ("off 4620 10", "Paused 07:42"), ("on 67000 95", "Timer 95:00")):
-                self.put(self.TM, state + "\n"); calls = self.draw(go + "draw_time", now, on); badge, = [c for c in calls if c.kind == "text" and c.text == want]; self.assertEqual(badge.left, 604)
+                self.put(self.TM, state + "\n"); calls = self.draw(go + "draw_time", now, on); badge, = [c for c in calls if c.kind == "text" and c.text == want]; self.assertAlmostEqual(badge.left - 604, 894 - badge.left - int(self.sh(f"textw SEMI {badge.px} '{want}'")), delta=2)
                 date = next(c for c in calls if c.kind == "text" and c is not badge); w = int(self.sh(f"textw SEMI {date.px} '{date.text}'")); self.assertLessEqual(date.left + w, 604 - 10); self.assertGreaterEqual(date.px, 48)
                 self.assertLessEqual(int(self.sh(f"textw SEMI {badge.px} '{want}'")), 262)
                 self.assertEqual(self.run_("section_at 700 420; section_at 300 420; section_at 700 200", config=on).split(), ["timer", "calendar", "time"])
         self.put(self.TM, "set 0 10\n"); self.assertEqual(self.run_("section_at 700 420", config=on), "calendar")
+
+    def test_stopwatch_on_the_main_screen(self):
+        self.up(1000); on = "NEWS=toi; MATCHES=eng.1; HOLIDAYS=india; MIDDLE_CARD=countdown"; go = 'UPTIME="$BOX/uptime"; '
+        symbols = lambda calls: [(x[7:-4], c.x) for c in calls if c.kind == "image" for x in self.images([c]) if x.startswith("badges/")]
+        for now in ("2026-12-31 06:30", "2026-09-30 22:58"):
+            for sw, tm, want in (("on 9250", "set 0 10", [("stopwatch", "01:15")]), ("on -80000", "set 0 10", [("stopwatch", "2 h 30 m")]), ("on -3500000", "set 0 10", [("stopwatch", "99 h 59 m")]),
+                                 ("on 9250", "on 14620 10", [("timer", "07:42"), ("stopwatch", "01:15")]), ("on -3500000", "off 57000 95", [("pause", "95:00"), ("stopwatch", "99 h 59 m")]), ("off 500", "set 0 10", [])):
+                if sw == "on -3500000": self.up(9990)
+                else: self.up(1000)
+                self.put(self.SW, sw + "\n"); self.put(self.TM, tm + "\n"); calls = self.draw(go + "draw_time", now, on); s = symbols(calls); b = [c for c in calls if c.kind == "text" and "-h" in c.args]
+                if "3500000" in sw: self.assertEqual([x[0] for x in s], [x[0] for x in want])
+                else: self.assertEqual([(x[0], c.text) for x, c in zip(s, b)], want)
+                boxes = sorted((c.x, c.x + int(re.search(r"(\d+)x66", c.file)[1])) for c in calls if c.kind == "image" and "x66" in c.file); self.assertEqual(len(boxes), len(want)); self.assertTrue(all(x[1] <= 894 for x in boxes))
+                for (_, x), c in zip(s, b):       # the symbol and the text inside their own badge
+                    box, = [z for z in boxes if z[0] + 8 <= x < z[1]]; self.assertLess(x + 46, c.left); self.assertLessEqual(c.left + int(self.sh(f"textw SEMI {c.px} '{c.text}'")), box[1] - 8); self.assertGreaterEqual(c.px, 38)
+                if boxes: date = next(c for c in calls if c.kind == "text"); w = int(self.sh(f"textw SEMI {date.px} '{date.text}'")); self.assertLessEqual(date.left + w, boxes[0][0] - 8); self.assertGreaterEqual(date.px, 44)
+                at = self.run_("section_at 500 420; section_at 800 420; section_at 200 420; section_at 500 200", config=on).split()
+                self.assertEqual(at, [["calendar", "calendar", "stopwatch"][len(want)] if len(want) != 2 else "stopwatch", ["calendar", "stopwatch", "timer"][len(want)], "calendar", "time"], (sw, tm))
+
+    def test_stopwatch_moves_on_the_main_screen(self):
+        self.up(1000); self.put(self.SW, "on 9250\n"); pre = 'UPTIME="$BOX/uptime"; VIEW=main; SWBADGE='
+        self.assertEqual(self.draw(pre + "01:15; tick"), []); c = self.draw(pre + "01:14; tick"); self.assertIn("01:15", self.texts(c)); self.assertEqual(c[-1].kind, "refresh")
+        self.put(self.SW, "on -80000\n"); self.up(1020); self.assertEqual(self.draw(pre + "'2 h 30 m'; tick"), [])      # only once a minute from an hour on
 
     def test_left_from_before_a_restart(self):
         self.up(100); self.put(self.SW, "on 50000\n"); self.put(self.TM, "on 900000 10\n"); self.assertEqual(self.shown("stopwatch")[0], "00:00"); self.assertEqual(self.shown("timer")[0], "10:00")
@@ -1298,6 +1350,23 @@ class Frames(ClockTest):        # every section has a frame, and nothing is draw
         m10 = " ".join(["-10"] * 12)
         for kw in (dict(), dict(C=65, T=-10, TD="-10.4", FL=-14, LO=-12, HI=-10, HU=100, WS=120, HT=m10, HP=" ".join(["100"] * 12), DHI="1 -10 -11 -12", DLO="1 -14 -15 -16", DP="100 100 100 100"), dict(T=48, TD="48.8", C=95, HI=49, LO=38), dict(C=42, DC="0 42 42 42")):
             self.weather(**kw); self.assertEqual(self.check(self.draw("draw_view weather")), 6)
+
+    def test_calendar_page(self):
+        for now in ("2027-02-10 10:00", "2027-01-26 10:00", "2027-05-20 10:00", "2027-08-15 10:00", "2027-10-02 10:00", "2027-11-14 10:00"):
+            for ws in ("mon", "sun"):
+                calls = self.draw("draw_view calendar", now, f"HOLIDAYS=india; WEEK_START={ws}"); days = [c for c in calls if c.kind == "text" and c.top > 200]
+                for c in calls: self.assertTrue(c.kind != "image" or os.path.exists(c.file), c.args)
+                rows = (int(self.sh(f"slot1 {now[:4]} {int(now[5:7])}", config=f"WEEK_START={ws}")) + calendar.monthrange(2027, int(now[5:7]))[1] + 6) // 7; h = 868 // rows
+                for c in days:       # in its cell, clear of the line and the round corners
+                    w = int(self.sh(f"""textw {"REG" if "Regular" in c.regular else "SEMI"} {c.px} "{c.text}" """)); self.assertLessEqual(w, 190, c.text)
+                    top, low = (c.top + c.px * 17 // 100 - 206) % h, (c.top + c.px * 107 // 100 - 206) % h; self.assertGreaterEqual(top, 6, c.args); self.assertLessEqual(low, h - 8, c.args); self.assertLess(top, low)
+                self.assertLessEqual(max(c.top + c.px for c in days), 1066)
+
+    def test_matches_page(self):
+        t = epoch("2027-01-02 12:00"); row = lambda k, rest, lg="1:uefa.champions": f"{t + k}|Bournemouth|Nottm Forest|true|{rest}|20270102||||{lg}|1|2|{k}\n"
+        for n in (1, 3, 8): self.put("tmp/tableclock/matches", "".join(row(k, "pre|||") for k in range(n))); self.assertEqual(self.check(self.draw("draw_view matches", config="MATCHES='eng.1 uefa.champions'")), n)
+        self.put("tmp/tableclock/matches", row(0, "in|10|10|45'+12'") + row(1, "in|1|0|HT") + row(2, "pre|||") + row(3, "post|2|2|FT"))
+        for late in (600, 1800, -600): self.check(self.draw(f"FAKE_NOW={t + late}; draw_view matches", config="MATCHES='eng.1 uefa.champions'"))
 
     def test_league_page(self):
         for lg, n, frames in (("eng.1", 20, 3), ("ger.1", 18, 3), ("uefa.champions", 36, 4), ("esp.1", 0, 2)):

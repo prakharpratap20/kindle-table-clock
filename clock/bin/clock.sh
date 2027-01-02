@@ -68,6 +68,9 @@ WEATHER_OK=$DIR/weather_ok               # time (epoch) of the last weather fetc
 READING=/tmp/tableclock.reading          # the stories as they were when one was opened
 READAT=/tmp/tableclock.readat            # "STORY PAGE" to show of them; no file = the one on the main screen
 NEWS_OK=$DIR/news_ok                       # when a news source last answered
+CALMONTH=/tmp/tableclock.calmonth         # the month the calendar shows, if not this one
+LISTED=/tmp/tableclock.listed             # the matches on the page with all matches, in that order
+LISTAT=/tmp/tableclock.listat             # when such a page was last compared with the scores
 BEAT=/tmp/tableclock.beat                # + -NAME: when a background loop last went round (see watch_over)
 HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
 WIFIOFF=$SRC/wifi_off                    # exists while wifi_reconnect has Wi-Fi turned off
@@ -153,8 +156,9 @@ draw_time() {
   done
   # calendar symbol, the date and the battery, centred together
   dl="$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"; dw=$LW; bw=0; set -- $(battery); bt=""
-  timer_state; BADGE=""
-  if [ "$TS" != set ]; then dl="$(date '+%a, ')$(num "$(date +%d)")$(date '+ %b')$ap"; dw=$(( BDX + 10 ))      # shorter, for the timer beside it, which takes the place of the battery
+  timer_state; sw_state; BADGE=""; SWBADGE=""
+  if [ "$TS$SS_" != setoff ]; then      # shorter, for the timer or the stopwatch beside it, which takes the place of the battery
+    dl="$(date '+%a, ')$(num "$(date +%d)")$(date '+ %b')"; dw=$(( BDX + 10 )); if badges; then dw=$(( BDX - 180 )); else dl=$dl$ap; fi
   else case $1 in ''|*[!0-9]*) ;; *)
     bt=$1%; bw=$(( 44 + BIC + 12 + $(textw SEMI "$DPX" "$bt") )); dl="$(date '+%a, ')$(num "$(date +%d)")$(date '+ %B')$ap"
     bi=$(( ($1 + 2) / 5 * 5 )); charged "$2" && bi=${bi}c;; esac
@@ -167,12 +171,25 @@ draw_time() {
     x=$(( x + DIC + 18 + dt + 44 )); img "$DIR/fonts/battery/$bi.png" "$x" $(( DTOP + 13 ))
     txt "$SEMI" "$p" $(( DTOP + (DPX - p) * 794 / 1000 )) $(( x + BIC + 12 )) 0 l "$bt"
   fi
-  [ "$TS" != set ] && draw_badge
+  [ "$TS" != set ] && draw_badge; [ "$SS_" = on ] && draw_swbadge
+  return 0
 }
+badges() { [ "$TS" != set ] && [ "$SS_" = on ]; }      # both the timer and the stopwatch? Then they share the place. After timer_state and sw_state
 draw_badge() { # the timer, while it is on or paused, right of the date
   timer_left; if [ "$TS" = on ]; then BADGE="Timer $CT"; else BADGE="Paused $CT"; fi
-  img "$DIR/fonts/buttons/290x66.png" "$BDX" "$BDY"
-  _p=$(fitpx SEMI 64 258 "$BADGE"); txt "$SEMI" "$_p" $(( BDY + 33 - _p * 516 / 1000 )) "$BDX" $(( W - BDX - 290 )) c "$BADGE" white
+  if badges; then [ "$TS" = on ] && badge 658 236 timer "$CT" || badge 658 236 pause "$CT"; else badge "$BDX" 290 "" "$BADGE"; fi
+}
+sw_time() { # sets CT, after sw_state: what the home screen shows; from an hour on only the minutes
+  count $(( SV / 10 )); [ "$SV" -ge 36000 ] && CT="$(( SV / 36000 )) h $(( SV / 600 % 60 )) m"; return 0
+}
+draw_swbadge() { # the stopwatch, while it runs
+  sw_time; SWBADGE=$CT; if badges; then badge 414 236 stopwatch "$CT"; else badge "$BDX" 290 stopwatch "$CT"; fi
+}
+badge() { # badge LEFT WIDTH SYMBOL TEXT: white on black, beside the date
+  img "$DIR/fonts/buttons/$2x66.png" "$1" "$BDY"; _i=0; [ -n "$3" ] && _i=56
+  _p=$(fitpx SEMI 64 $(( $2 - 32 - _i )) "$4"); _v=$(( $1 + ($2 - _i - $(textw SEMI "$_p" "$4")) / 2 ))
+  [ -n "$3" ] && img "$DIR/fonts/badges/$3.png" "$_v" $(( BDY + 10 ))
+  txt "$SEMI" "$_p" $(( BDY + 33 - _p * 516 / 1000 )) $(( _v + _i )) 0 l "$4" white
 }
 refresh_time() { refresh 12 "$MG" $(( LW - 2 * MG )) 452; }
 # ---- Weather --------------------------------------------------------------------
@@ -1245,7 +1262,7 @@ up() { # sets NOWT, tenths of a second since the Kindle was started
 put() { echo "$2" > "$1.$$" && mv "$1.$$" "$1"; }      # put FILE TEXT, never half written
 sw_state() { # sets SS_ (on | off) and SV, the elapsed tenths
   SS_=off; SV=0; { read -r SS_ SV < "$SWFILE"; } 2>/dev/null
-  up; [ "$SS_" = on ] && SV=$(( NOWT - SV )); [ "${SV:-0}" -ge 0 ] || { SS_=off; SV=0; }
+  up; [ "$SS_" = on ] && SV=$(( NOWT - SV )); [ "${SV:-0}" -ge 0 ] || { SS_=off; SV=0; }; return 0
 }
 timer_state() { # sets TS (on | off | set), TV and TM (minutes)
   TS=set; TV=0; TM=10; { read -r TS TV TM < "$TMFILE"; } 2>/dev/null
@@ -1321,12 +1338,12 @@ view_timeup() { # view_timeup [white]: the end of the timer; tick makes it flash
   txt "$REG" 70 944 0 0 c "Tap anywhere to stop" $c; OVER=""
 }
 tick() { # every round of the main loop: moves the stopwatch and the timer on; fails when the timer has just ended
-  timer_state
+  timer_state; sw_state
   if [ "$TS" = on ] && [ "$NOWT" -ge "$TV" ] && [ "$VIEW" != timeup ]; then
     log "timer: $TM min are over"; FLASHES=0; FLASHAT=$(( NOWT + 10 )); echo timeup > "$VIEWFLAG"; return 1
   fi
   case $VIEW in
-    stopwatch|timer) VT=$VIEW; [ "$VT" = stopwatch ] && sw_state
+    stopwatch|timer) VT=$VIEW
       case $VT$SS_$TS in stopwatchon*|timer*on) VIEWAT=$(date +%s);; *) return 0;; esac      # stays while it runs
       if [ "$VT" = stopwatch ]; then count $(( SV / 10 )) hours; else timer_left; fi
       if [ ${#CT} != ${#SHOWNT} ]; then tool_again                                           # an hour: one more digit
@@ -1336,7 +1353,8 @@ tick() { # every round of the main loop: moves the stopwatch and the timer on; f
         FLASHES=$(( ${FLASHES:-0} + 1 )); FLASHAT=$(( NOWT + (FLASHES < 300 ? 10 : 100) ))
         if [ $(( FLASHES % 2 )) = 1 ]; then view_timeup white; else view_timeup; fi; refresh fast
       fi;;
-    main) if [ "$TS" = on ]; then timer_left; [ "Timer $CT" = "$BADGE" ] || { draw_badge; refresh fast "$BDY" "$BDX" 290 66; }; fi;;
+    main) if [ "$TS" = on ]; then timer_left; [ "Timer $CT" = "$BADGE" ] || { draw_badge; refresh fast "$BDY" 414 480 66; }; fi
+      if [ "$SS_" = on ]; then sw_time; [ "$CT" = "$SWBADGE" ] || { draw_swbadge; refresh fast "$BDY" 414 480 66; }; fi;;
   esac
   return 0
 }
@@ -1544,63 +1562,86 @@ view_holidays() { # the next one on top, the following six below
   [ $i -gt 0 ] || { view_title "Upcoming holidays"; nodata "Holiday list needs updating"; }
 }
 
-view_calendar() {
-  Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)")
-  view_title "$(date '+%B %Y')"
-  cell=$(( (W - 2 * VW_M) / 7 )); cx=$(( (W - 7 * cell) / 2 ))
+view_calendar() { # a month: this one, or the one in CALMONTH; uses cd_geom's variables of the grid
+  Y=$(date +%Y); M=$(num "$(date +%m)"); D=$(num "$(date +%d)"); cal_month
+  [ "$CALY$CALM" = "$Y$M" ] || D=0
+  button 6 6 230 120 96 "←"; button 6 246 956 120 96 "$(echo "$MONTHS" | cut -d' ' -f"$CALM") $CALY" on; button 6 1212 230 120 96 "→"
+  PCOLS=7; PCELL=206; PW=200; PCX=6; PTOP=206; PFIRST=$(slot1 "$CALY" "$CALM"); PLAST=$(mdays "$CALY" "$CALM")
+  PROWS=$(( (PFIRST + PLAST + 6) / 7 )); PRH=$(( 868 / PROWS )); h=$(( PRH - 8 )); OVER=-O
   [ "$WEEK_START" = mon ] && days="Mon Tue Wed Thu Fri Sat Sun" || days="Sun Mon Tue Wed Thu Fri Sat"
-  i=0
-  for n in $days; do
-    txt "$MED" 48 146 $(( cx + i * cell )) $(( W - cx - (i + 1) * cell )) c "$n"; i=$((i + 1))
+  i=0; for d in $days; do mid SEMI 60 170 $(( PCX + i * PCELL )) "$PW" "$d"; i=$((i + 1)); done
+  img "$DIR/fonts/grids/calendar7x$PROWS.png" "$PCX" "$PTOP"
+  cd_blank 0 "$PFIRST"; cd_blank $(( PFIRST + PLAST )) $(( 7 * PROWS ))
+  hols=$(grep "^$(printf '%04d-%02d-' "$CALY" "$CALM")" "$HOLFILE" 2>/dev/null)
+  d=1
+  while [ $d -le "$PLAST" ]; do
+    i=$(( PFIRST + d - 1 )); x=$(( PCX + i % 7 * PCELL )); y=$(( PTOP + i / 7 * PRH )); r=$(( W - x - PW )); on=""
+    [ $d = "$D" ] && { on=white; img "$DIR/fonts/buttons/${PW}x$h.png" "$x" "$y"; }      # today: white on black
+    hn=""; case "$hols" in *-"$(printf '%02d' $d) "*) hn=$(echo "$hols" | sed -n "s/^[0-9]*-[0-9]*-$(printf '%02d' $d) //p" | head -1);; esac
+    if [ -n "$hn" ]; then          # a holiday: its name below the day, on one or two lines
+      _p=$(( h * 46 / 100 )); txt "$SEMI" $_p $(( y + h * 23 / 100 - _p * 516 / 1000 )) "$x" "$r" c "$d" $on
+      wraps REG $(( h * 27 / 100 )) 192 2 "$hn" > /tmp/tableclock.hol; n=$(wc -l < /tmp/tableclock.hol); ly=$(( y + h * (n > 1 ? 55 : 68) / 100 ))
+      while IFS= read -r l; do
+        _p=$(fitpx REG $(( h * 27 / 100 )) 188 "$l"); txt "$REG" "$_p" $(( ly - _p * 516 / 1000 )) "$x" "$r" c "$l" $on; ly=$(( ly + h * 25 / 100 ))
+      done < /tmp/tableclock.hol
+    else txt "$MED" 90 $(( y + h / 2 - 46 )) "$x" "$r" c "$d" $on; fi
+    d=$((d + 1))
   done
-  first=$(slot1 "$Y" "$M"); last=$(mdays "$Y" "$M")
-  rows=$(( (first + last + 6) / 7 )); top=216; rh=$(( (H - 24 - top) / rows ))
-  hpx=40; lh=44; [ $rows -ge 6 ] && { hpx=34; lh=38; }
-  nl=$(( (rh - 92) / lh )); [ $nl -gt 2 ] && nl=2          # holiday lines that fit under a date
-  d=1; slot=$first
-  while [ $d -le "$last" ]; do
-    x=$(( cx + (slot % 7) * cell )); y=$(( top + (slot / 7) * rh )); r=$(( W - x - cell ))
-    if [ $d -eq "$D" ]; then   # today: a black frame round the day
-      box $(( y + 2 )) $(( x + 6 )) $(( cell - 12 )) 5 BLACK; box $(( y + rh - 7 )) $(( x + 6 )) $(( cell - 12 )) 5 BLACK
-      box $(( y + 2 )) $(( x + 6 )) 5 $(( rh - 4 )) BLACK; box $(( y + 2 )) $(( x + cell - 11 )) 5 $(( rh - 4 )) BLACK
-    fi
-    txt "$MED" 74 $(( y + 8 )) "$x" "$r" c "$d"
-    if [ -f "$HOLFILE" ] && [ $nl -gt 0 ]; then
-      hn=$(grep "^$(printf '%04d-%02d-%02d' "$Y" "$M" "$d") " "$HOLFILE" | head -1 | cut -d' ' -f2-)
-      if [ -n "$hn" ]; then
-        ly=$(( y + 92 ))
-        wrap REG $hpx $(( cell - 16 )) "$hn" | head -$nl | while IFS= read -r l; do
-          txt "$REG" "$(fitpx REG $hpx $(( cell - 16 )) "$l")" "$ly" "$x" "$r" c "$l"; ly=$(( ly + lh ))
-        done
-      fi
-    fi
-    d=$((d + 1)); slot=$((slot + 1))
-  done
+  rm -f /tmp/tableclock.hol; OVER=""
+}
+cal_month() { # sets CALY CALM, the month the calendar shows
+  read -r CALY CALM 2>/dev/null < "$CALMONTH" || { CALY=$(date +%Y); CALM=$(num "$(date +%m)"); }
+}
+cal_tap() { # cal_tap X Y: the arrows go to the month before or after (prints calendar), the rest back to the clock
+  [ "$2" -lt 136 ] && { [ "$1" -lt 241 ] || [ "$1" -ge 1207 ]; } || { echo main; return; }
+  cal_month; if [ "$1" -lt 241 ]; then CALM=$(( CALM - 1 )); else CALM=$(( CALM + 1 )); fi
+  [ $CALM = 0 ] && { CALM=12; CALY=$(( CALY - 1 )); }; [ $CALM = 13 ] && { CALM=1; CALY=$(( CALY + 1 )); }
+  echo "$CALY $CALM" > "$CALMONTH"; echo calendar
 }
 
 matches_changed() { # is what draw_matches last showed out of date? (a new score, or a match started or ended)
   [ "$MATCHES" != off ] && { [ "$MATCHFILE" -nt "$MDRAWN" ] || [ "$CRICKFILE" -nt "$MDRAWN" ] || [ "$(next_matches 2)" != "$MSHOWN" ]; }
 }
-view_matches() { # the next 8 matches: day, time, teams
-  view_title "Matches"
-  next_matches 8 > /tmp/tableclock.next; y=150; last=""
-  while IFS='|' read -r who day at _ _ _ l hi ai _; do
-    [ "$at" = "time to be confirmed" ] && at="time TBC"
-    [ "$l" = cricket ] && { at=${at%%  ·*}; [ "$day" = Over ] && { day=Today; at=Result; }; [ "$day" = Live ] && at=Live; }
-    [ "$day" = "$last" ] || txt "$SEMI" 58 "$y" "$VW_M" 0 l "$day"
-    last=$day
-    txt "$REG" "$(fitpx REG 58 260 "$at")" "$y" 340 0 l "$at"
-    n=$(plain "$who"); x=620; w=$(( W - VW_M - 620 - 90 ))
-    if has_crests; then
-      x=$(( 620 + 52 + 14 )); p=$(fitpx MED 62 $(( w - 2 * 52 - 28 )) "$n")
-      img "$LOGOS/teams/$hi.png" 620 $(( y + 3 )); img "$LOGOS/teams/$ai.png" $(( x + $(textw MED "$p" "$n") + 14 )) $(( y + 3 ))
-    else p=$(fitpx MED 62 "$w" "$n"); fi
-    txt "$MED" "$p" $(( y - 2 + (62 - p) / 2 )) "$x" 0 l "$who"
-    case "$MATCHES" in *" "*) [ -f "$LOGOS/$l-mini.png" ] && img "$LOGOS/$l-mini.png" $(( W - VW_M - 70 )) $(( y - 6 ));; esac
-    y=$(( y + 113 ))
+view_matches() { # the next 8 matches, each in its own frame; a tap on one opens its page
+  LISTSHOWN=$(list_now matches); echo "$LISTSHOWN" > /tmp/tableclock.next; echo "$LISTSHOWN" | cut -d'|' -f10 > "$LISTED"
+  if [ -z "$LISTSHOWN" ]; then
+    [ -f "$MATCHFILE" ] && nodata "No matches scheduled" || nodata "Matches need Wi-Fi"; return; fi
+  i=0; OVER=-O
+  while IFS='|' read -r who day at sh _ _ l hi ai _; do
+    x=$(( 6 + i % 2 * 723 )); y=$(( 6 + i / 2 * 267 )); panel "$y" "$x" 713 257; i=$((i + 1))
+    case "$l$day" in cricketLive|cricketNow|cricketOver)      # the flag, the score of the team that bats, and how it stands
+      z=0; [ -f "$LOGOS/teams/120/$hi.png" ] && { z=150; img "$LOGOS/teams/120/$hi.png" $(( x + 26 )) $(( y + 18 )); }
+      mid SEMI 96 $(( y + 78 )) $(( x + 26 + z )) $(( 661 - z )) "$who" l
+      mid REG 62 $(( y + 196 )) $(( x + 26 )) 661 "$day${at:+  ·  $at}${sh:+  ·  $sh}" l; continue;;
+    esac
+    case "$who" in
+      *" v "*) hn=${who%% v *}; an=${who#* v }; b=$at; t=$day; [ -n "$sh" ] && { b="$sh min"; t="Starts in"; };;
+      *) b=$(echo "$who" | sed 's/.* \([0-9]* - [0-9]*\) .*/\1/'); hn=${who%% "$b"*}; an=${who#*"$b" }
+        t=$at; [ "$day" = Live ] || [ "$at" = "Full time" ] || t="$day, $at";;
+    esac
+    case $b in "time to be"*) b="time TBC";; started*) b=Now; t=$at;; esac
+    c=713; if has_crests 120; then c=377; img "$LOGOS/teams/120/$hi.png" $(( x + 36 )) $(( y + 18 )); img "$LOGOS/teams/120/$ai.png" $(( x + 557 )) $(( y + 18 )); fi
+    k=$(( x + (713 - c) / 2 + 10 )); c=$(( c - 20 )); u=$(( y + 60 )); v=$(( y + 138 )); [ "$t" = "Starts in" ] && { u=$(( y + 124 )); v=$(( y + 44 )); }
+    case "$b" in [0-9]*" - "*) mid SEMI 120 "$u" "$k" $c "$b";; *) mid SEMI 100 "$u" "$k" $c "$b";; esac
+    z=0; case "$MATCHES" in *" "*) [ -f "$LOGOS/$l-tiny.png" ] && z=60;; esac
+    p=$(fitpx REG 62 $(( c - z )) "$t"); k=$(( k + (c - z - $(textw REG "$p" "$t")) / 2 ))
+    [ $z -gt 0 ] && img "$LOGOS/$l-tiny.png" "$k" $(( v - 24 ))
+    txt "$REG" "$p" $(( v - p * 516 / 1000 )) $(( k + z )) 0 l "$t"
+    mid SEMI 66 $(( y + 210 )) $(( x + 30 )) 316 "$hn" l
+    p=$(fitpx SEMI 66 316 "$(plain "$an")"); mid SEMI "$p" $(( y + 210 )) $(( x + 683 - $(textw SEMI "$p" "$(plain "$an")") )) 340 "$an" l
   done < /tmp/tableclock.next
-  rm -f /tmp/tableclock.next
-  [ $y -gt 150 ] || { [ -f "$MATCHFILE" ] && nodata "No matches scheduled" || nodata "Matches need Wi-Fi"; }
+  rm -f /tmp/tableclock.next; OVER=""
+}
+list_now() { # list_now matches|league:LEAGUE: what such a page lists now
+  case $1 in matches) next_matches 8;; *) next_matches 5 "${1#*:}"; cat "$TABLES-${1#*:}" 2>/dev/null | cksum;; esac
+}
+list_again() { # once a minute, and when scores arrive: draw such a page again if it has changed; it stays while a match is on
+  [ "$1" = "$LISTMIN" ] && ! [ "$MATCHFILE" -nt "$LISTAT" ] && ! [ "$CRICKFILE" -nt "$LISTAT" ] && return
+  LISTMIN=$1; touch "$LISTAT"
+  if [ "$(list_now "$VIEW")" != "$LISTSHOWN" ]; then
+    open_page "$VIEW"; LISTS=$(( ${LISTS:-0} + 1 )); if [ $(( LISTS % 10 )) = 0 ]; then refresh flash; else refresh; fi
+  fi
+  case "$LISTSHOWN" in *"|Live|"*) VIEWAT=$(date +%s);; esac
 }
 
 # A league: its whole table, in two columns or for more than 20 teams (Champions League) in three, and the next 5 matches.
@@ -1610,7 +1651,7 @@ league_name() {
 }
 view_league() { # view_league LEAGUE: its whole table, and below it the next five matches
   open_page "table:$1"; _pk=""                   # the table takes long to draw: a picture if there is one (this page itself has none)
-  next_matches 5 "$1" > /tmp/tableclock.next
+  LISTSHOWN=$(list_now "league:$1"); echo "$LISTSHOWN" | grep '|' > /tmp/tableclock.next
   cw=287; x=6; OVER=-O
   while IFS='|' read -r who day at _ _ _ l hi ai _; do
     [ $x -gt 6 ] && box 866 $(( x - 1 )) 3 176 BLACK
@@ -1723,14 +1764,15 @@ match_when() { # when it starts, in the middle of the top; uses day, at and LEFT
   fi
   OVER=""
 }
-table_button() { # table_button LEAGUE (see on_tap)
-  [ -n "$1" ] && { img "$DIR/fonts/frames/330x60.png" 6 1004; txt "$SEMI" 46 1010 6 $(( W - 6 - 330 )) c "League table"; }
+table_button() { # table_button LEAGUE: the buttons at the bottom of the page of a match (see on_tap)
+  _x=6; for _t in "League table" "All matches"; do
+    img "$DIR/fonts/frames/330x60.png" $_x 1004; txt "$SEMI" 46 1010 $_x $(( W - _x - 330 )) c "$_t"; _x=346; done
 }
 view_preview() { # view_preview LEAGUE: before a match, when it is, how the teams are doing, and their last meetings; uses the variables of view_match
   match_teams; panel 340 6 1436 320; panel 670 6 1436 324; table_button "$1"
   match_when
   [ -f "$pg" ] || { txt "$REG" 54 472 0 0 c "Loading..."; return; }
-  v=$(sed -n 's/^V|//p' "$pg"); [ -n "$v" ] && { p=$(fitpx REG 52 1020 "$(plain "$v")"); txt "$REG" "$p" $(( 1034 - p * 516 / 1000 )) $(( 1424 - $(textw REG "$p" "$(plain "$v")") )) 0 l "$v"; }
+  v=$(sed -n 's/^V|//p' "$pg"); [ -n "$v" ] && { p=$(fitpx REG 52 726 "$(plain "$v")"); txt "$REG" "$p" $(( 1034 - p * 516 / 1000 )) $(( 1424 - $(textw REG "$p" "$(plain "$v")") )) 0 l "$v"; }
   # both teams: this season, and the last five results, the latest on the right
   t=$({ awk -F'|' -v h="$hi" -v a="$ai" 'function nth(n) { return n ((n % 100 > 10 && n % 100 < 14) ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th") }
       $2 == h { p = $1; q = $6; g = $5 } $2 == a { P = $1; Q = $6; G = $5 }
@@ -2098,8 +2140,10 @@ draw_view() { # draw_view NAME: one of the full-screen views
 section_at() { # section_at X Y -> which part of the screen is there
   if [ "$NEWS" != off ] && [ "$2" -ge $(( NY - 5 )) ]; then echo story
   elif [ "$1" -lt "$LW" ]; then
+    timer_state; sw_state
     if [ "$2" -lt $(( DTOP - 12 )) ]; then echo time
-    elif [ "$1" -ge "$BDX" ] && [ "$2" -lt $(( BDY + 76 )) ] && timer_state && [ "$TS" != set ]; then echo timer
+    elif [ "$1" -ge 404 ] && [ "$2" -lt $(( BDY + 76 )) ] && badges; then if [ "$1" -lt 654 ]; then echo stopwatch; else echo timer; fi
+    elif [ "$1" -ge "$BDX" ] && [ "$2" -lt $(( BDY + 76 )) ] && [ "$TS$SS_" != setoff ]; then if [ "$SS_" = on ]; then echo stopwatch; else echo timer; fi
     elif [ "$MATCHES" = off ] || [ "$2" -lt $(( MP - 5 )) ]; then echo calendar        # the date too
     else   # a match opens its own page
       row=$(( $2 < MP + MPH / 2 ? 1 : 2 )); m=$(cut -d'|' -f$row "$SHOWN" 2>/dev/null)
@@ -2133,7 +2177,8 @@ pic_load() { [ -s "$PICS/$1" ] && cat "$PICS/$1" > "$FB"; }
 pic_key() { # pic_key VIEW: all that its page depends on; nothing if it is always drawn anew
   case $1 in
     weather) load_weather; [ -n "$T" ] && echo "$(date +%Y%m%d%H) $(stale) $(icon "$C") $(cksum < "$WEATHER")";;
-    holidays|calendar) date +%Y%m%d;;
+    holidays) date +%Y%m%d;;
+    calendar) [ -f "$CALMONTH" ] || date +%Y%m%d;;
     table:*) [ -s "$TABLES-${1#*:}" ] && cksum < "$TABLES-${1#*:}";;
     countdown) [ ! -f "$CDMONTH" ] && [ -s "$CDFILE" ] && echo "$(date +%Y%m%d) $(cat "$CDFILE")";;
   esac
@@ -2165,8 +2210,8 @@ show_home() { # show_home VIEW-BEFORE: back to the home screen; HOMELATE=1: call
   HOMELATE=""
   if [ -n "$1" ] && [ "$1" != main ] && [ "$HOMEDAY" = "$(date +%Y%m%d)" ] && [ "$HOMECD" = "$(cat "$CDFILE" 2>/dev/null)" ] &&
      ! [ "$WEATHER" -nt "$DRAWN" ] && [ "$(stale)" = "$STALE" ] && pic_load home; then
-    layout; timer_state; HOMELATE=1
-    if [ "$(date +%H%M)" != "$HOMEMIN" ] || [ -n "$BADGE" ] || [ "$TS" != set ]; then draw_time; fi
+    layout; timer_state; sw_state; HOMELATE=1
+    if [ "$(date +%H%M)" != "$HOMEMIN" ] || [ -n "$BADGE$SWBADGE" ] || [ "$TS$SS_" != setoff ]; then draw_time; fi
   else draw_all; fi
   HOMEDAY=""
 }
@@ -2209,16 +2254,19 @@ set -- main; [ "$sy" -ge 930 ] && [ "$sx" -lt 724 ] && set -- change
         back) v=main; if countdown; then rm -f "$CDMONTH"; v=countdown; fi;;
         *) v=main;;
       esac
+    elif [ "$cur" = calendar ]; then v=$(cal_tap "$sx" "$sy")
     elif [ "$cur" != main ] && v=$(tool_tap "$cur" "$sx" "$sy"); then :
     elif [ "$cur" != main ]; then v=main
       case "$cur" in match:*)              # its button opens the league's table
         l=$(awk -F'|' -v e="${cur#*:}" '$16 == e { sub(/^[^:]*:/, "", $13); print $13; exit }' "$MATCHFILE" 2>/dev/null)
-        [ -n "$l" ] && [ "$sx" -lt 480 ] && [ "$sy" -ge 980 ] && v=league:$l;;
+        [ -n "$l" ] && [ "$sy" -ge 980 ] && { if [ "$sx" -lt 341 ]; then v=league:$l; elif [ "$sx" -lt 720 ]; then v=matches; fi; };;
+        matches) l=$(sed -n "$(( sy / 267 * 2 + (sx >= 724) + 1 ))p" "$LISTED" 2>/dev/null); [ -n "$l" ] && v=match:$l;;
       esac
     else
       layout; v=$(section_at "$sx" "$sy")
       [ "$v" = story ] && rm -f "$READAT"
       [ "$v" = countdown ] && rm -f "$CDMONTH"
+      [ "$v" = calendar ] && rm -f "$CALMONTH"
     fi
     log "tap at $sx,$sy -> ${v:-nothing}"
     [ -n "$v" ] && { echo "$v" > "$VIEWFLAG.$$" && mv "$VIEWFLAG.$$" "$VIEWFLAG"; wake; }
@@ -2270,7 +2318,7 @@ EOF
 }
 wake() { [ -n "$WAKEFD" ] && echo x >&4; }      # the main loop must look now
 nap() { # wait in the main loop: a second or until a tap; a fifth of a second (busybox usleep) while digits run
-  case "$VIEW$TS" in stopwatch*|timer*|timeup*|*on) usleep 200000 2>/dev/null || sleep 1; return;; esac
+  case "$VIEW$TS$SS_" in stopwatch*|timer*|timeup*|*on|*onoff) usleep 200000 2>/dev/null || sleep 1; return;; esac
   if [ -n "$WAKEFD" ]; then read -t 1 -r _z <&4; return 0; fi
   if [ "$VIEW" != main ]; then usleep 200000 2>/dev/null || sleep 1; else sleep 1; fi
 }
@@ -2491,7 +2539,7 @@ while [ ! -f "$STOP" ]; do
     v=$(cat "$VIEWFLAG"); rm -f "$VIEWFLAG"; t0=$(date +%s)
     was=$VIEW
     HOMELATE=""; [ "$was" = main ] && [ "$v" != main ] && leave_home
-    if [ "$v" = main ]; then VIEW=main; show_home "$was"
+    if [ "$v" = main ]; then VIEW=main; rm -f "$CALMONTH"; show_home "$was"
     elif [ "$v" = "$was" ] && { [ "$v" = stopwatch ] || [ "$v" = timer ]; }; then VIEWAT=$(date +%s); tool_again; continue      # one of its buttons
     else VIEW=$v; VIEWAT=$(date +%s); open_page "$VIEW"; fi
     echo "$VIEW" > "$VIEWCUR"
@@ -2513,6 +2561,7 @@ while [ ! -f "$STOP" ]; do
     x=""; [ -f "$MPAGE-$MID" ] && read -r x < "$MPAGE-$MID"
     [ "$x" = "$MPT" ] || { t0=$now; draw_view "$VIEW"; refresh; log "match page updated ($(( $(date +%s) - t0 )) s)"; };;
   esac
+  case "$VIEW" in matches|league:*) list_again "$(date +%H%M)";; esac
   if [ "$VIEW" = story ] && [ "$(date +%s)" -ge "${SLIDEAT:-0}" ]; then
     SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
     if next_slide; then

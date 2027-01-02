@@ -25,12 +25,12 @@ Kindle boots, sits on its long side (landscape), and needs no app or account.
   quality card for the days left until a day you choose. Tap the card, then "Change the day", to pick it
   on a calendar (arrows step through the months, the month's name shows the whole year); it is remembered across restarts.
 - **Tap a section** to see it full screen with more detail: the time
-  (week, day of the year, sunrise and sunset, with a stopwatch and a timer), the month with holiday names, the
+  (week, day of the year, sunrise and sunset, with a stopwatch and a timer), a month with holiday names (arrows step through the months), the
   weather (next 12 hours and 3 days), air quality (both pollutants and a 24-hour
   chart) or the upcoming holidays. Any tap goes back; the other views also go back by
   themselves after 45 seconds, while the big clock stays until you tap.
 - **Stopwatch and timer**: tabs on the page of the time. Both keep counting when you leave the page, and a
-  timer also shows beside the date. Kindles have no speaker: when the timer ends, the whole screen
+  timer and a running stopwatch also show beside the date. Kindles have no speaker: when the timer ends, the whole screen
   flashes black and white until you tap it.
 - Press the **power button** to exit back to the normal Kindle (three quick taps on Kindles where the
   clock can't find the power button).
@@ -220,7 +220,7 @@ Several leagues work too, most important first: with `MATCHES="uefa.champions en
 Champions League matches come first when both are on, or start, at the same time.
 
 Tap a match for its page: the teams' season and last meetings before it, then the
-score, a timeline with the goals and red cards, and four statistics, updated every minute. "League table" there opens the whole table and the league's next five matches (behind a place: black = Champions League, a line = Europa League, grey = relegation).
+score, a timeline with the goals and red cards, and four statistics, updated every minute. "All matches" there shows the next eight, and "League table" opens the whole table and the league's next five matches (behind a place: black = Champions League, a line = Europa League, grey = relegation).
 
 Set `CRICKET=6` for India's cricket matches too (other teams are in `config.sh`), from ESPNcricinfo's public
 feed. They come in order with the football; while one is on, and for an hour after it, it has one of the two
