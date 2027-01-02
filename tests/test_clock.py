@@ -1312,6 +1312,11 @@ class Tools(ClockTest):         # the stopwatch and the timer
         calls = self.draw('UPTIME="$BOX/uptime"; VIEW=timeup; FLASHAT=0; for i in 1 2 3; do tick; FLASHAT=0; done'); self.assertEqual([c.color for c in calls if c.kind == "box"], ["WHITE", "BLACK", "WHITE"])
         self.assertEqual(self.tap("timeup", 5, 5), "main"); self.assertEqual(self.get(self.TM), "set 0 10\n"); self.assertEqual(self.run_(f"VIEW=main; {tick}"), "0")
 
+    def test_seconds_count_only_where_they_show(self):
+        def n(ts, ss, sv): return self.sh(f'for v in main stopwatch timer timeup time weather calendar; do VIEW=$v TS={ts} SS_={ss} SV={sv}; seconds_run && echo $v; done; true').split()
+        self.assertEqual(n("set", "off", 0), ["timeup"]); self.assertEqual(n("on", "off", 0), ["main", "timer", "timeup"]); self.assertEqual(n("off", "off", 50), ["timeup"])
+        self.assertEqual(n("set", "on", 35999), ["main", "stopwatch", "timeup"]); self.assertEqual(n("set", "on", 36000), ["stopwatch", "timeup"]); self.assertEqual(n("on", "on", 36000), ["main", "stopwatch", "timer", "timeup"])
+
     def test_a_button_shows_at_once(self):
         self.up(1000); n = lambda view: ["DU" in c.args for c in self.draw(f'UPTIME="$BOX/uptime"; sw_state; timer_state; VIEW={view}; tool_again') if c.kind == "box" and "-s" in c.args or c.kind == "refresh"]
         self.assertEqual(n("stopwatch"), [True, False]); self.assertEqual(n("timer"), [True, False]); self.put(self.SW, "on 9000\n"); self.assertEqual(n("stopwatch"), [True]); self.assertEqual(n("timer"), [True, False]); self.put(self.TM, "on 11000 5\n"); self.assertEqual(n("timer"), [True])

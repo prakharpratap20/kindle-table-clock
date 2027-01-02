@@ -2402,8 +2402,17 @@ EOF
   done
 }
 wake() { [ -n "$WAKEFD" ] && echo x >&4; }      # the main loop must look now
-nap() { # wait in the main loop: a second or until a tap; a fifth of a second (busybox usleep) while digits run
-  case "$VIEW$TS$SS_" in stopwatch*|timer*|timeup*|*on|*onoff) usleep 200000 2>/dev/null || sleep 1; return;; esac
+seconds_run() { # are seconds counting on the screen? After tick. On the home screen a stopwatch shows only minutes from an hour on
+  case "$VIEW" in
+    timeup) ;;
+    stopwatch) [ "$SS_" = on ];;
+    timer) [ "$TS" = on ];;
+    main) [ "$TS" = on ] || { [ "$SS_" = on ] && [ "$SV" -lt 36000 ]; };;
+    *) return 1;;
+  esac
+}
+nap() { # wait in the main loop: a second or until a tap; a fifth of a second (busybox usleep) while seconds count
+  seconds_run && { usleep 200000 2>/dev/null || sleep 1; return; }
   if [ -n "$WAKEFD" ]; then read -t 1 -r _z <&4; return 0; fi
   if [ "$VIEW" != main ]; then usleep 200000 2>/dev/null || sleep 1; else sleep 1; fi
 }
