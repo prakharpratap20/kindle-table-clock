@@ -380,7 +380,7 @@ class Matches(ClockTest):
     def test_scores_on_the_league_page(self):
         t = epoch("2026-12-31 06:00"); self.put(self.FILE, f"{t}|Leeds|Everton|true|in|10|0|64'|20261231||||1:eng.1|11|22\n{t}|Hull|Spurs|true|in|1|1|HT|20261231||||1:eng.1|11|22\n"); self.put("tmp/tableclock/matches_ok", str(t + 1800))
         for z in ("72", "92"): os.makedirs(self.p(f"mnt/us/extensions/clock/logos/teams/{z}"), exist_ok=True)
-        x = self.texts(self.draw("draw_view league:eng.1", config="MATCHES=eng.1")); self.assertIn("Leeds 10 - 0 Everton", x); self.assertIn("Half time", x); self.assertEqual(x.count("Live"), 2)
+        c = self.draw("draw_view league:eng.1", config="MATCHES=eng.1"); x = self.texts(c); self.assertIn("Leeds 10 - 0 Everton", x); self.assertIn("Half time", x); self.assertEqual(self.images(c).count("live.png"), 2)
 
     def test_league_page_without_data(self):
         self.assertIn("The table needs Wi-Fi", self.texts(self.draw("draw_view league:eng.1")))
@@ -463,6 +463,21 @@ class Matches(ClockTest):
         self.assertIn("This match is over", self.texts(self.draw("draw_view match:78")))
         for now, want in (("2026-12-31 05:19", "no"), ("2026-12-31 05:20", "yes"), ("2026-12-31 08:21", "no")): self.assertEqual(self.sh("match_on 77 && echo yes || echo no", now), want)
 
+    def test_pages_are_fetched_ahead(self):
+        t = epoch("2026-12-31 08:00"); row = lambda k, st="pre": f"{t}|Leeds|Everton|true|{st}||||20261231||||1:eng.1|11|22|{k}\n"; page = lambda k: self.get(f"tmp/tableclock/match-{k}")
+        for k in (77, 78, 79): self.put(f"summary-{k}.json", summary("pre"))
+        self.put(self.FILE, row(77) + row(78) + row(79)); self.put("tmp/tableclock.matches", "77|78|"); urls = lambda: (self.get("urls") or "").count("summary")
+        self.sh("fetch_ahead"); self.assertEqual(urls(), 2); self.assertTrue(page(77) and page(78)); self.assertIsNone(page(79)); self.assertNotIn("Loading...", self.texts(self.draw("draw_view match:77")))
+        self.sh("fetch_ahead", "2026-12-31 06:50"); self.assertEqual(urls(), 2); self.sh("fetch_ahead", "2026-12-31 07:00"); self.assertEqual(urls(), 4)      # every half an hour
+        self.assertEqual(page(77).split("\n")[0], str(epoch(self.NOW)))                                                         # the same page: nothing to draw again
+        self.sh("fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 4)                                                  # not while it is on
+        wait = lambda k, now: int(self.sh(f"open_match {k}; echo $(( MNEXT > 0 ? MNEXT - $(date +%s) : 0 ))", now))
+        self.assertEqual(wait(77, "2026-12-31 07:10"), 3000); self.assertEqual(wait(77, "2026-12-31 07:50"), 0); self.assertTrue(page(77) and page(78))      # shown, and fetched again if it is old
+        self.assertEqual(wait(77, "2026-12-31 08:01"), 0); self.assertIsNone(page(77)); self.assertIsNone(self.get("tmp/tableclock/match-77.at"))      # from before the match
+        self.put(self.FILE, row(77, "in") + row(78)); self.sh("update_match 77", "2026-12-31 08:30"); self.assertEqual(wait(77, "2026-12-31 08:31"), 0); self.assertTrue(page(77))
+        self.assertEqual(wait(79, "2026-12-31 08:33"), 0); self.assertTrue(page(77)); self.put("tmp/tableclock.matches", "78|"); wait(79, "2026-12-31 08:33"); self.assertIsNone(page(77))      # only what is on the home screen is kept
+        self.sh("update_match 78", "2026-12-31 07:00"); self.put(self.FILE, row(78, "post")); self.assertEqual(wait(78, "2026-12-31 07:01"), 0); self.assertIsNone(page(78))
+
     def test_taps_on_matches(self):
         t = epoch("2026-12-31 20:00"); row = lambda h, l: f"{t}|{h}|X|true|pre||||20261231||||{l}\n"
         tap = "layout; draw_all; section_at 130 760; section_at 500 950; section_at 130 600"
@@ -476,7 +491,7 @@ class Matches(ClockTest):
         self.put("tmp/tableclock/matches_ok", str(t + 1800))
 
     def test_all_matches(self):
-        self.many(); t = self.texts(self.draw("draw_view matches")); self.assertEqual(t[:4], ["10 - 0", "67'", "Nottm Forest", "Bournemouth"]); self.assertEqual(len(t), 32); self.assertIn("8:00 AM", t)
+        self.many(); c = self.draw("draw_view matches"); t = self.texts(c); self.assertEqual(self.images(c).count("live.png"), 1); self.assertEqual(t[:4], ["10 - 0", "67'", "Nottm Forest", "Bournemouth"]); self.assertEqual(len(t), 32); self.assertIn("8:00 AM", t)
         for x, y, v in ((10, 10, 71), (1400, 200, 72), (300, 300, 73), (1400, 1060, 78)):
             self.put("tmp/tableclock.viewcur", "matches"); self.sh(f"POWERDEV=x; START=0; on_tap {y} {1447 - x}"); self.assertEqual(self.get("tmp/tableclock.view").strip(), f"match:{v}")
         self.many(3); self.draw("draw_view matches"); self.sh("POWERDEV=x; START=0; on_tap 1000 700"); self.assertEqual(self.get("tmp/tableclock.view").strip(), "main")
@@ -626,7 +641,9 @@ class Cricket(ClockTest):       # now = Thu 31 Dec 2026 06:30 UTC
     def test_pages(self):
         t = self.page(**self.CHASE)
         for x in ("187/3", "31.4 overs", "Zimbabwe 243", "India batting", "Gill", "54*", "60 balls", "Kohli", "3*", "1 ball", "Zimbabwe bowling", "Muzarabani", "2/38", "7 overs", "Raza", "8.4 overs",
-                  "To win", "57", "Balls left", "110", "Run rate", "5.91", "Needed", "3.11", "1st ODI", "Zimbabwe tour of India"): self.assertIn(x, t)
+                  "To win", "57", "Balls left", "110", "Run rate", "5.91", "Needed", "3.11", "1st ODI  ·  Zimbabwe tour of India", "All matches"): self.assertIn(x, t)
+        for x, y, v in ((200, 1030, "matches"), (500, 1030, "main"), (200, 700, "main")):
+            self.put("tmp/tableclock.viewcur", "match:900"); self.sh(f"POWERDEV=x; START=0; on_tap {y} {1447 - x}"); self.assertEqual(self.get("tmp/tableclock.view").strip(), v)
         self.assertFalse({"Sharma", "99", "Hand", "One", "Costly"} & set(t)); self.assertNotIn("League table", t)
         t = self.page(state="in", home="98/2 (18 ov)"); self.assertIn("5.44", t); self.assertIn("192", t); self.assertIn("Fours", t)
         t = self.page(state="post", home="244/4", away="243", summary="India won by 6 wkts (16b rem)")

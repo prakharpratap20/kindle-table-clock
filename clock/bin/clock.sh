@@ -442,18 +442,42 @@ parse_match() {
     }'
 }
 crick_line() { awk -F'|' -v e="$1" '$16 == e { print; exit }' "$CRICKFILE" 2>/dev/null; }      # crick_line MATCH-ID
-update_match() { # update_match MATCH-ID: fetch its page; the first line is the time
+update_match() { # update_match MATCH-ID: fetch its page; the first line is the time of its last change
+  _st=$(match_state "$1")
   l=$(crick_line "$1" | cut -d'|' -f5,17)
   if [ -n "$l" ]; then
     fetch "http://site.api.espn.com/apis/site/v2/sports/cricket/${l#*|}/summary?event=$1" 2>/dev/null | parse_cricket_page "${l%|*}" > "$MPAGE-$1.new"
-    if [ -s "$MPAGE-$1.new" ]; then { date +%s; cat "$MPAGE-$1.new"; } > "$MPAGE-$1.tmp" && mv "$MPAGE-$1.tmp" "$MPAGE-$1"; fi
-    rm -f "$MPAGE-$1.new"; return
+    keep_page "$1"; return
   fi
   l=$(awk -F'|' -v e="$1" '$16 == e { print substr($13, index($13, ":") + 1), $14; exit }' "$MATCHFILE" 2>/dev/null)
   [ -n "$l" ] || return 1
   fetch "http://site.api.espn.com/apis/site/v2/sports/soccer/${l% *}/summary?event=$1" 2>/dev/null | parse_match "${l#* }" > "$MPAGE-$1.new"
-  if [ -s "$MPAGE-$1.new" ]; then { date +%s; cat "$MPAGE-$1.new"; } > "$MPAGE-$1.tmp" && mv "$MPAGE-$1.tmp" "$MPAGE-$1"; fi
+  keep_page "$1"
+}
+keep_page() { # keep_page MATCH-ID: take over what was fetched, if there is something new; -ID.at is when, and the state of the match (_st)
+  if [ -s "$MPAGE-$1.new" ]; then
+    if [ "$(sed 1d "$MPAGE-$1" 2>/dev/null)" != "$(cat "$MPAGE-$1.new")" ]; then { date +%s; cat "$MPAGE-$1.new"; } > "$MPAGE-$1.tmp" && mv "$MPAGE-$1.tmp" "$MPAGE-$1"; fi
+    echo "$(date +%s) $_st" > "$MPAGE-$1.at"
+  fi
   rm -f "$MPAGE-$1.new"
+}
+match_state() { # match_state MATCH-ID -> pre, in or post, and "on" while it is being played
+  _x=$(awk -F'|' -v e="$1" '$16 == e { print $5; exit }' "$MATCHFILE" "$CRICKFILE" 2>/dev/null); match_on "$1" && _x=${_x}on; echo "$_x"
+}
+page_age() { # page_age MATCH-ID -> seconds since its page was fetched; nothing if there is none for the state the match is in
+  { read -r _at _s < "$MPAGE-$1.at"; } 2>/dev/null && [ -f "$MPAGE-$1" ] && [ "$_s" = "$(match_state "$1")" ] && echo $(( $(date +%s) - _at ))
+}
+open_match() { # open_match MATCH-ID: before its page is shown; sets MID and MNEXT, when to fetch it (again)
+  MID=$1; MNEXT=0; _a=$(page_age "$1"); _keep="|$1|$(cat "$SHOWN" 2>/dev/null)|"
+  for x in "$MPAGE"-*; do x=${x%.*}; case $_keep in *"|${x#"$MPAGE"-}|"*) ;; *) rm -f "$x" "$x.at";; esac; done
+  if [ -z "$_a" ] || { [ "$_a" -gt 90 ] && match_on "$1"; }; then rm -f "$MPAGE-$1" "$MPAGE-$1.at"            # an old score would be wrong
+  elif match_on "$1"; then MNEXT=$(( $(date +%s) - _a + 60 )); elif [ "$_a" -lt 1800 ]; then MNEXT=$(( $(date +%s) - _a + 3600 )); fi
+}
+fetch_ahead() { # the pages of the matches on the home screen, so they open at once; not during a match, when they are soon out of date
+  for x in $(tr '|' ' ' < "$SHOWN" 2>/dev/null); do
+    match_on "$x" && continue
+    _a=$(page_age "$x"); [ -n "$_a" ] && [ "$_a" -lt 1700 ] || update_match "$x"
+  done
 }
 match_on() { # match_on MATCH-ID: has it started, and isn't it over?
   [ -n "$(awk -F'|' -v e="$1" -v now="$(date +%s)" '$16 == e && $5 != "post" && $1 <= now && now < $1 + 10800' "$MATCHFILE" 2>/dev/null)$(crick_line "$1" | awk -F'|' -v now="$(date +%s)" "$CRICK_ON"' on(now)')" ]
@@ -599,7 +623,7 @@ matches_loop() {
         if update_cricket; then cdue=$((now + MATCHES_EVERY)); else cdue=$((now + 600)); fi
       else update_cricket live; fi
     fi
-    sleep 60
+    fetch_ahead; sleep 60
   done
 }
 local_time() { # local_time EPOCH -> "YYYY M D HHMM" in the clock's time zone
@@ -1623,9 +1647,10 @@ view_matches() { # the next 8 matches, each in its own frame; a tap on one opens
     c=713; if has_crests 120; then c=377; img "$LOGOS/teams/120/$hi.png" $(( x + 36 )) $(( y + 18 )); img "$LOGOS/teams/120/$ai.png" $(( x + 557 )) $(( y + 18 )); fi
     k=$(( x + (713 - c) / 2 + 10 )); c=$(( c - 20 )); u=$(( y + 60 )); v=$(( y + 138 )); [ "$t" = "Starts in" ] && { u=$(( y + 124 )); v=$(( y + 44 )); }
     case "$b" in [0-9]*" - "*) mid SEMI 120 "$u" "$k" $c "$b";; *) mid SEMI 100 "$u" "$k" $c "$b";; esac
-    z=0; case "$MATCHES" in *" "*) [ -f "$LOGOS/$l-tiny.png" ] && z=60;; esac
+    z=0; o=24; m=$LOGOS/$l-tiny.png; case "$MATCHES" in *" "*) [ -f "$m" ] && z=60;; esac
+    [ "$day" = Live ] && { z=$(( LIVEW + 16 )); o=22; m=$DIR/fonts/live.png; }        # instead of the league's symbol
     p=$(fitpx REG 62 $(( c - z )) "$t"); k=$(( k + (c - z - $(textw REG "$p" "$t")) / 2 ))
-    [ $z -gt 0 ] && img "$LOGOS/$l-tiny.png" "$k" $(( v - 24 ))
+    [ $z -gt 0 ] && img "$m" "$k" $(( v - o ))
     txt "$REG" "$p" $(( v - p * 516 / 1000 )) $(( k + z )) 0 l "$t"
     mid SEMI 66 $(( y + 210 )) $(( x + 30 )) 316 "$hn" l
     p=$(fitpx SEMI 66 316 "$(plain "$an")"); mid SEMI "$p" $(( y + 210 )) $(( x + 683 - $(textw SEMI "$p" "$(plain "$an")") )) 340 "$an" l
@@ -1662,7 +1687,7 @@ view_league() { # view_league LEAGUE: its whole table, and below it the next fiv
       img "$LOGOS/teams/$z/$hi.png" $(( m - g - z )) $(( 904 - z / 2 )); img "$LOGOS/teams/$z/$ai.png" $(( m + g )) $(( 904 - z / 2 ))
       if [ "$v" = v ]; then mid REG 54 904 $(( m - g )) $(( 2 * g )) v; else mid SEMI 54 904 $(( m - g + 4 )) $(( 2 * g - 8 )) "$v"; fi
     else mid MED 54 904 $(( x + 14 )) $(( cw - 28 )) "$who"; fi
-    mid REG 50 977 $(( x + 14 )) $(( cw - 28 )) "$day"; mid SEMI 60 1028 $(( x + 14 )) $(( cw - 28 )) "$at"
+    if [ "$day" = Live ]; then img "$DIR/fonts/live.png" $(( m - LIVEW / 2 )) 955; else mid REG 50 977 $(( x + 14 )) $(( cw - 28 )) "$day"; fi; mid SEMI 60 1028 $(( x + 14 )) $(( cw - 28 )) "$at"
     x=$(( x + cw ))
   done < /tmp/tableclock.next
   [ $x -gt 6 ] || mid MED 60 954 40 1368 "No matches scheduled"
@@ -1764,8 +1789,8 @@ match_when() { # when it starts, in the middle of the top; uses day, at and LEFT
   fi
   OVER=""
 }
-table_button() { # table_button LEAGUE: the buttons at the bottom of the page of a match (see on_tap)
-  _x=6; for _t in "League table" "All matches"; do
+table_button() { # table_button LEAGUE: the buttons at the bottom of the page of a match (see on_tap); only the second without a league
+  _x=6; for _t in ${1:+"League table"} "All matches"; do
     img "$DIR/fonts/frames/330x60.png" $_x 1004; txt "$SEMI" 46 1010 $_x $(( W - _x - 330 )) c "$_t"; _x=346; done
 }
 view_preview() { # view_preview LEAGUE: before a match, when it is, how the teams are doing, and their last meetings; uses the variables of view_match
@@ -1879,7 +1904,8 @@ EOF
 $(echo "$2" | crick_text)
 EOF
   match_teams; panel 340 6 1436 320; panel 670 6 1436 324
-  [ "$st" = pre ] && txt "$REG" 52 1008 0 0 c "$se" || { txt "$SEMI" 52 1008 24 0 l "$ti"; p=$(fitpx REG 52 $(( 1376 - $(textw SEMI 52 "$ti") )) "$(plain "$se")"); rtxt "$REG" REG "$p" $(( 1034 - p * 516 / 1000 )) 1424 "$se"; }
+  table_button ""; x=$se; [ "$st" = pre ] || x="$ti  ·  $se"
+  p=$(fitpx REG 52 1060 "$(plain "$x")"); rtxt "$REG" REG "$p" $(( 1034 - p * 516 / 1000 )) 1424 "$x"
   if [ "$st" = pre ]; then
     t=$(next_matches 1 "$1")      # not inside the next line, as in view_match
     IFS='|' read -r _ day at LEFT _ <<EOF
@@ -2259,7 +2285,8 @@ set -- main; [ "$sy" -ge 930 ] && [ "$sx" -lt 724 ] && set -- change
     elif [ "$cur" != main ]; then v=main
       case "$cur" in match:*)              # its button opens the league's table
         l=$(awk -F'|' -v e="${cur#*:}" '$16 == e { sub(/^[^:]*:/, "", $13); print $13; exit }' "$MATCHFILE" 2>/dev/null)
-        [ -n "$l" ] && [ "$sy" -ge 980 ] && { if [ "$sx" -lt 341 ]; then v=league:$l; elif [ "$sx" -lt 720 ]; then v=matches; fi; };;
+        [ -n "$l" ] && [ "$sy" -ge 980 ] && { if [ "$sx" -lt 341 ]; then v=league:$l; elif [ "$sx" -lt 720 ]; then v=matches; fi; }
+        [ -z "$l" ] && [ "$sy" -ge 980 ] && [ "$sx" -lt 341 ] && v=matches;;
         matches) l=$(sed -n "$(( sy / 267 * 2 + (sx >= 724) + 1 ))p" "$LISTED" 2>/dev/null); [ -n "$l" ] && v=match:$l;;
       esac
     else
@@ -2541,13 +2568,12 @@ while [ ! -f "$STOP" ]; do
     HOMELATE=""; [ "$was" = main ] && [ "$v" != main ] && leave_home
     if [ "$v" = main ]; then VIEW=main; rm -f "$CALMONTH"; show_home "$was"
     elif [ "$v" = "$was" ] && { [ "$v" = stopwatch ] || [ "$v" = timer ]; }; then VIEWAT=$(date +%s); tool_again; continue      # one of its buttons
-    else VIEW=$v; VIEWAT=$(date +%s); open_page "$VIEW"; fi
+    else VIEW=$v; VIEWAT=$(date +%s); case "$VIEW" in match:*) open_match "${VIEW#*:}";; esac; open_page "$VIEW"; fi
     echo "$VIEW" > "$VIEWCUR"
     if [ "$was" = "$VIEW" ]; then refresh; else refresh flash; fi   # paging in the picker: no flash
     [ -n "$HOMELATE" ] && home_late
     PREPARE=1; SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
-    case "$VIEW" in match:*) MID=${VIEW#*:}; MNEXT=0; for x in "$MPAGE"-*; do [ "$x" = "$MPAGE-$MID" ] || rm -f "$x"; done;; esac
-    log "view: $VIEW ($(( $(date +%s) - t0 )) s)"
+        log "view: $VIEW ($(( $(date +%s) - t0 )) s)"
   fi
   tick || continue
   # The page of a match: fetch it in the background, and draw it when it arrives. While the
