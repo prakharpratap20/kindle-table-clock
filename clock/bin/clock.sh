@@ -89,14 +89,15 @@ W=1448; H=1072                           # the screen, in landscape
 # txt FONT PX TOP LEFT RIGHT ALIGN(l|c) TEXT [white]
 OVER=""                                    # -O: text without the white strip FBInk paints behind it
 txt() {
+  [ -n "$MAKING" ] && give_way
   _c=""; [ "$6" = c ] && _c=-m
   _w=$OVER; [ "$8" = white ] && _w="-h -O"      # not -C WHITE: that comes out black
   _s=$7; case "$_s" in -*) _s="−${_s#-}";; esac   # a leading "-" (-5°) would be read as an option
   "$FBINK" -q -b $_c $_w -t regular="$1",px=$2,top=$3,left=$4,right=$5 "$_s"
 }
 # box TOP LEFT WIDTH HEIGHT COLOR(BLACK|WHITE)
-box() { "$FBINK" -q -b -B "$5" -k top=$1,left=$2,width=$3,height=$4; }
-img() { "$FBINK" -q -b -g file="$1",x=$2,y=$3; }
+box() { [ -n "$MAKING" ] && give_way; "$FBINK" -q -b -B "$5" -k top=$1,left=$2,width=$3,height=$4; }
+img() { [ -n "$MAKING" ] && give_way; "$FBINK" -q -b -g file="$1",x=$2,y=$3; }
 panel() { img "$DIR/fonts/frames/$3x$4.png" "$2" "$1"; }   # panel TOP LEFT WIDTH HEIGHT: the rounded frame of a section, white inside
 refresh() { # refresh [flash|fast] [top left width height]; fast: pure black and white, leaves faint traces
   _f=""; case $1 in flash) _f=-f; shift;; fast) _f="-W DU"; shift;; esac
@@ -2214,6 +2215,7 @@ pic_save() { # pic_save NAME: what is drawn now
   [ -n "$PICSIZE" ] || { PICSIZE=$(cat /sys/class/graphics/fb0/stride 2>/dev/null); PICSIZE=$(( ${PICSIZE:-0} * H )); mkdir -p "$PICS"; }
   [ "$PICSIZE" -gt 0 ] && dd if="$FB" of="$PICS/$1.new" bs="$PICSIZE" count=1 2>/dev/null && mv "$PICS/$1.new" "$PICS/$1"
 }
+give_way() { [ -f "$VIEWFLAG" ] && exit 1; return 0; }      # while a page is made ready (MAKING, in its subshell): a tap stops that at once
 pic_load() { [ -s "$PICS/$1" ] && cat "$PICS/$1" > "$FB"; }
 pic_key() { # pic_key VIEW: all that its page depends on; nothing if it is always drawn anew
   case $1 in
@@ -2243,6 +2245,7 @@ open_page() { # draw a view, or copy its picture if nothing has changed since
     layout; case $1 in match:*) read -r MPT < "$MPAGE-${1#*:}";; esac
   else
     set -- "$1" "$PN" "$PK"; draw_view "$1"            # which opens the page of the table for that of a league
+    [ -n "$MAKING" ] && give_way                       # only part of it may be drawn
     [ -n "$3" ] && pic_save "$2" && echo "$3" > "$PICS/$2.key"
   fi
   LISTREADY=""
@@ -2269,7 +2272,8 @@ make_page() { # make_page VIEW: its picture, unless there is one (then it fails)
   pic_ready "$PN" "$PK" && return 1
   _free=$(df -k "$DIR" 2>/dev/null | awk 'END { print $(NF - 2) }'); [ "${_free:-99999}" -ge 12000 ] || return 1      # pictures take 1.5 MB each of the memory disk
   pic_save back || return 1
-  ( draw_view "$1" )                              # not shown: there is no refresh. In a subshell, so its variables stay there
+  ( MAKING=1; draw_view "$1" )                    # not shown: there is no refresh. In a subshell, so its variables stay there
+  [ -f "$VIEWFLAG" ] && { pic_load back; return 1; }
   pic_save "$PN" && echo "$PK" > "$PICS/$PN.key"
   pic_load back
 }

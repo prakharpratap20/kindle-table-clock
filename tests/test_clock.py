@@ -1212,6 +1212,13 @@ class Pictures(ClockTest):      # pages that are ready to be shown
             for st in states:
                 self.put("tmp/tableclock." + v, st + "\n"); self.assertTrue(drawn(v), st); self.assertEqual(drawn(v), st.startswith("on"), st)          # while it runs it is always drawn
 
+    def test_a_tap_stops_the_making(self):
+        # the tap comes after a few drawing calls: nothing more is drawn, no picture is kept, and the screen is as it was
+        for view in ("holidays", "calendar", "weather"):
+            part = 'n=0; give_way() { n=$((n + 1)); [ $n -ge 3 ] && echo main > "$VIEWFLAG"; [ -f "$VIEWFLAG" ] && { echo "stopped $n"; exit 1; }; return 0; }; '
+            self.run_(f'draw_all; h=$(cksum < "$FB"); rm -rf "$PICS"/*; {part} make_page {view} && echo made; [ "$(cksum < "$FB")" = "$h" ] && echo same; ls "$PICS" | grep {view}; rm -f "$VIEWFLAG"')
+            self.assertIn("stopped", self.out, view); self.assertTrue(self.out.endswith("same"), self.out); self.assertNotIn("made", self.out)
+
     def test_no_pictures_when_memory_is_short(self):
         for free, n in ((11000, "0"), (12000, "7")):
             self.stub("df", f'echo "Filesystem 1K-blocks Used Available Use% Mounted on"; echo "tmpfs 65536 1 {free} 50% /var"'); self.run_("draw_all; n=0; while prepare_page; do n=$((n + 1)); done; echo $n"); self.assertEqual(self.out, n)
