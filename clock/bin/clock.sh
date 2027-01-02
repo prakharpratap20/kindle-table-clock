@@ -100,19 +100,19 @@ txt() {
 box() { [ -n "$MAKING" ] && give_way; "$FBINK" -q -b -B "$5" -k top=$1,left=$2,width=$3,height=$4; }
 img() { [ -n "$MAKING" ] && give_way; "$FBINK" -q -b -g file="$1",x=$2,y=$3; }
 panel() { img "$DIR/fonts/frames/$3x$4.png" "$2" "$1"; }   # panel TOP LEFT WIDTH HEIGHT: the rounded frame of a section, white inside
-refresh() { # refresh [flash|fast] [top left width height]; fast: pure black and white, leaves faint traces
-  SETTLE=1; _f=""; case $1 in flash) _f=-f; CLEANAT=""; shift;; fast) _f="-W DU"; shift;; esac
+refresh() { # refresh [flash|fast|soft] [top left width height]; fast: pure black and white, leaves faint traces; soft: as when a page of a book is turned, clears most traces without a flash
+  SETTLE=1; _f=""; case $1 in flash) _f=-f; CLEANAT=""; shift;; fast) _f="-W DU"; shift;; soft) _f="-f -W REAGL"; shift;; esac
   if [ $# -eq 4 ]; then "$FBINK" -q $_f -s top=$1,left=$2,width=$3,height=$4
   else "$FBINK" -q $_f -s; fi
   if [ $? = 0 ]; then DRAWBAD=0; else DRAWBAD=$(( ${DRAWBAD:-0} + 1 )); fi      # see watch_over
 }
 
-show_page() { # after a tap: at once in pure black and white (0.3 s instead of 0.5), then the greys. That leaves traces of the page before: see clean_page
-  refresh fast; refresh; clean_soon
+show_page() { # after a tap: at once in pure black and white (0.3 s instead of 0.5), then the greys, without a flash
+  refresh fast; refresh soft; clean_soon
 }
-clean_soon() { timer_state; CLEANAT=$(( NOWT + 10 )); }
-clean_page() { # a second after the last tap: one full refresh, which clears the traces. Quick taps in a row aren't held up by it
-  [ -n "$CLEANAT" ] && [ "$NOWT" -ge "$CLEANAT" ] && [ ! -f "$VIEWFLAG" ] && refresh flash
+clean_soon() { timer_state; CLEANAT=$(( NOWT + 600 )); }
+clean_page() { # a minute after the last tap, when nobody is using it: one flash, which clears the last traces. Not on a page that is being read
+  [ -n "$CLEANAT" ] && [ "$NOWT" -ge "$CLEANAT" ] && [ ! -f "$VIEWFLAG" ] && case $VIEW in main|time) refresh flash;; esac
 }
 
 num() { _n=$1; while [ "${_n#0}" != "$_n" ] && [ ${#_n} -gt 1 ]; do _n=${_n#0}; done; echo "$_n"; }
@@ -1366,7 +1366,7 @@ view_stopwatch() { tool_head; tool_body stopwatch; tabs stopwatch; }
 view_timer() { tool_head; tool_body timer; tabs timer; }
 tool_again() { # after one of its buttons: at once in black and white; the greys follow when no digits are moving (else with tool_minute)
   tool_body "$VIEW"; refresh fast 116 0 "$W" 820
-  case $VIEW$SS_$TS in stopwatchon*|timer*on) ;; *) refresh 116 0 "$W" 820;; esac
+  case $VIEW$SS_$TS in stopwatchon*|timer*on) ;; *) refresh soft 116 0 "$W" 820;; esac
   clean_soon
 }
 tool_minute() { # a new minute: the time above, and the digits once more at full quality, against traces
@@ -2275,7 +2275,7 @@ prepare_page() { # on the home screen: make the picture of one page that has non
   return 1
 }
 prepare_next() { # every round of the main loop. Not in one that has shown something: pages are drawn in the same memory that the screen is still being updated from
-  if [ -n "$SETTLE$CLEANAT" ]; then SETTLE=""
+  if [ -n "$SETTLE" ]; then SETTLE=""
   elif [ -n "$PREPARE" ] && [ ! -f "$VIEWFLAG" ]; then
     case $VIEW in main) prepare_page || PREPARE="";; calendar) prepare_month || PREPARE="";; esac
   fi
@@ -2685,7 +2685,7 @@ while [ ! -f "$STOP" ]; do
     SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
     if next_slide; then
       draw_view story; SLIDES=$(( ${SLIDES:-0} + 1 ))
-      if [ $((SLIDES % 6)) -eq 0 ]; then refresh flash; else refresh; fi      # a flash now and then, against ghosts
+      if [ $((SLIDES % 6)) -eq 0 ]; then refresh flash; else refresh soft; fi      # a flash now and then, against ghosts
     else echo main > "$VIEWFLAG"; log "news: all stories shown"; continue; fi
   fi
   # Views go back by themselves after VIEW_TIMEOUT; the big clock stays until tapped, the news until all is shown.

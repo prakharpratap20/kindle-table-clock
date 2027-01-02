@@ -1248,20 +1248,21 @@ class Pictures(ClockTest):      # pages that are ready to be shown
         for free, n in ((11000, "0"), (12000, "8")):
             self.stub("df", f'echo "Filesystem 1K-blocks Used Available Use% Mounted on"; echo "tmpfs 65536 1 {free} 50% /var"'); self.run_("draw_all; n=0; while prepare_page; do n=$((n + 1)); done; echo $n"); self.assertEqual(self.out, n)
 
-    KINDS = staticmethod(lambda calls: ["flash" if "|-f|" in c else "fast" if "DU" in c else "full" for c in calls])
+    KINDS = staticmethod(lambda calls: ["soft" if "REAGL" in c else "flash" if "|-f|" in c else "fast" if "DU" in c else "full" for c in calls])
 
-    def test_traces_are_cleared_a_second_after_the_last_tap(self):
-        up = 'UPTIME="$BOX/uptime"; at() { echo "$1 9.0" > "$UPTIME"; timer_state; clean_page; }; '
+    def test_the_flash_waits_until_nobody_taps(self):
+        up = 'UPTIME="$BOX/uptime"; VIEW=main; at() { echo "$1 9.0" > "$UPTIME"; timer_state; clean_page; }; '
         kinds = lambda steps: self.KINDS(self.run_(up + "at 1000.00; " + steps)[0])
-        self.assertEqual(kinds("show_page; at 1000.50"), ["fast", "full"])
-        self.assertEqual(kinds("show_page; at 1001.10; at 1005.00"), ["fast", "full", "flash"])          # once
-        self.assertEqual(kinds("show_page; at 1000.80; show_page; at 1001.20; at 1001.90"), ["fast", "full"] * 2 + ["flash"])      # quick taps
-        self.assertEqual(kinds('show_page; echo main > "$VIEWFLAG"; at 1002.00; rm "$VIEWFLAG"'), ["fast", "full"])       # a tap goes first
-        self.assertEqual(kinds("show_page; refresh flash; at 1002.00"), ["fast", "full", "flash"])       # cleared already
-        self.assertEqual(kinds("VIEW=stopwatch; tool_again; at 1002.00")[-1], "flash")
+        self.assertEqual(kinds("show_page; at 1059.00"), ["fast", "soft"])
+        self.assertEqual(kinds("show_page; at 1060.10; at 1200.00"), ["fast", "soft", "flash"])          # once
+        self.assertEqual(kinds("show_page; at 1040.00; show_page; at 1070.00; at 1101.00"), ["fast", "soft"] * 2 + ["flash"])
+        self.assertEqual(kinds('show_page; echo main > "$VIEWFLAG"; at 1062.00; rm "$VIEWFLAG"'), ["fast", "soft"])       # a tap goes first
+        self.assertEqual(kinds("show_page; refresh flash; at 1062.00"), ["fast", "soft", "flash"])       # cleared already
+        self.assertEqual(kinds("VIEW=story; show_page; at 1062.00; VIEW=main; at 1063.00"), ["fast", "soft", "flash"])       # not while reading
+        self.assertEqual(kinds("VIEW=stopwatch; tool_again; VIEW=main; at 1062.00")[-2:], ["soft", "flash"])
 
     def test_no_pages_are_made_while_the_screen_is_updated(self):
-        self.run_('prepare_page() { echo made; }; VIEW=main; PREPARE=1; refresh; prepare_next; echo then; prepare_next; CLEANAT=5; prepare_next; prepare_next; refresh flash; prepare_next; prepare_next')
+        self.run_('prepare_page() { echo made; }; VIEW=main; PREPARE=1; refresh; prepare_next; echo then; prepare_next; refresh soft; prepare_next; prepare_next')
         self.assertEqual(self.out.split(), ["then", "made", "made"])
 
     def test_a_tap_goes_before_making_pages_ready(self):
