@@ -311,19 +311,36 @@ class Matches(ClockTest):
 
     def test_league_page(self):
         t = epoch("2027-01-02 12:00")
-        for n, lg, lines in ((20, "eng.1", 10), (36, "uefa.champions", 36)):
+        for n, lg, lines in ((20, "eng.1", 20), (18, "ger.1", 18), (4, "ind.1", 4), (24, "esp.1", 24), (36, "uefa.champions", 36)):
             self.put(self.FILE, "".join(f"{t + i}|Home{i}|Away|true|pre||||20270102||||1:{lg}|11|22\n" for i in range(7)) + f"{t}|Other|X|true|pre||||20270102||||2:x.1|11|22\n")
             self.put(("" if lg == "eng.1" else lg + "-") + "standings.json", standings(n, "Wolverhampton Wanderers"))
             self.sh("update_tables", config=f"MATCHES={lg}")
             c = self.draw(f"draw_view league:{lg}", config=f"MATCHES={lg}"); x = self.texts(c)
             self.assertEqual(sum("Wolverhampton" in k for k in x), lines); self.assertEqual(sum("Home" in k for k in x), 5); self.assertFalse([k for k in x if "Other" in k])
-            self.assertIn("Champions League" if n == 36 else "Premier League", x)
+            self.assertIn({"eng.1": "Premier League", "uefa.champions": "Champions League"}.get(lg, ""), x + [""])
             for k in c:                                                   # everything is on the screen
                 if k.kind == "text": self.assertGreaterEqual(k.left, 0); self.assertLessEqual(k.top + k.px, 1072)
                 if k.kind == "box" and k.color == "BLACK": self.assertLessEqual(k.top + k.height, 1072); self.assertLessEqual(k.left + k.width, 1442)
             names = [k for k in c if k.text and "Wolverhampton" in k.text]
-            if n == 36: self.assertEqual(len({k.left for k in names}), 3)
+            self.assertEqual(len({k.left for k in names}), 3 if n > 20 else 2)
             self.assertLessEqual(names[0].left + int(self.sh(f'textw MED {names[0].px} "{names[0].text}"')), names[0].left + 480)
+
+    def test_places_in_a_league(self):      # the badges behind them, and no text on another
+        zones = ((4, "Champions League"), (5, "Europa League"), (17, ""), (20, "Relegation")); self.put("standings.json", standings(20, "Nottm Forest", zones).replace('"-10"', '"-100"').replace('"59"', '"100"')); self.sh("update_tables")
+        c = self.draw("draw_view league:eng.1"); self.assertEqual([x.split("/")[1][:-6] for x in self.images(c) if "badges/" in x], ["black"] * 4 + ["line"] + ["grey"] * 3)
+        white = [k.text for k in c if k.kind == "text" and "-h" in k.args]; self.assertEqual(white, ["1", "2", "3", "4"])
+        rows = {}
+        for k in c:
+            if k.kind == "text" and k.top + k.px // 2 < 830: rows.setdefault((k.left >= 729, round((k.top + k.px * .516) / 20)), []).append((k.left, k.left + int(self.sh(f'textw {"SEMI" if "Semi" in k.regular else "MED" if "Medium" in k.regular else "REG"} {k.px} "{k.text.replace(chr(8722), "+")}"'))))
+        self.assertEqual(len(rows), 22)
+        for (second, _), r in rows.items():
+            r.sort(); self.assertLessEqual(r[-1][1], 1420 if second else 697)
+            for (_, a), (b, _) in zip(r, r[1:]): self.assertLess(a + 6, b, r)
+
+    def test_scores_on_the_league_page(self):
+        t = epoch("2026-12-31 06:00"); self.put(self.FILE, f"{t}|Leeds|Everton|true|in|10|0|64'|20261231||||1:eng.1|11|22\n{t}|Hull|Spurs|true|in|1|1|HT|20261231||||1:eng.1|11|22\n"); self.put("tmp/tableclock/matches_ok", str(t + 1800))
+        for z in ("72", "92"): os.makedirs(self.p(f"mnt/us/extensions/clock/logos/teams/{z}"), exist_ok=True)
+        x = self.texts(self.draw("draw_view league:eng.1", config="MATCHES=eng.1")); self.assertIn("Leeds 10 - 0 Everton", x); self.assertIn("Half time", x); self.assertEqual(x.count("Live"), 2)
 
     def test_league_page_without_data(self):
         self.assertIn("The table needs Wi-Fi", self.texts(self.draw("draw_view league:eng.1")))
@@ -1052,6 +1069,9 @@ class Pictures(ClockTest):      # pages that are ready to be shown
         for v in ("weather", "holidays", "calendar", "countdown"):
             first, a = self.run_(f"open_page {v}"); again, b = self.run_(f"box 0 0 1448 1072 BLACK; open_page {v}")
             self.assertGreater(len(first), 5, v); self.assertEqual(len(again), 1, v); self.assertEqual(a, b, v)
+        self.put("standings.json", standings(20)); self.sh("update_tables", config="MATCHES=eng.1"); eng = dict(config="MATCHES=eng.1")
+        first, a = self.run_("open_page league:eng.1", **eng); again, b = self.run_("box 0 0 1448 1072 BLACK; open_page league:eng.1", **eng); self.assertEqual(a, b); self.assertGreater(len(first), 100); self.assertLess(len(again), 6)
+        self.put("standings.json", standings(18)); self.sh("update_tables", config="MATCHES=eng.1"); self.assertGreater(len(self.run_("open_page league:eng.1", **eng)[0]), 90)
         for v in ("time", "matches", "story"): self.run_(f"open_page {v}"); self.assertGreater(len(self.run_(f"open_page {v}")[0]), 1, v)
 
     def test_a_page_is_drawn_again_when_something_changed(self):
@@ -1248,6 +1268,12 @@ class Frames(ClockTest):        # every section has a frame, and nothing is draw
         m10 = " ".join(["-10"] * 12)
         for kw in (dict(), dict(C=65, T=-10, TD="-10.4", FL=-14, LO=-12, HI=-10, HU=100, WS=120, HT=m10, HP=" ".join(["100"] * 12), DHI="1 -10 -11 -12", DLO="1 -14 -15 -16", DP="100 100 100 100"), dict(T=48, TD="48.8", C=95, HI=49, LO=38), dict(C=42, DC="0 42 42 42")):
             self.weather(**kw); self.assertEqual(self.check(self.draw("draw_view weather")), 6)
+
+    def test_league_page(self):
+        for lg, n, frames in (("eng.1", 20, 3), ("ger.1", 18, 3), ("uefa.champions", 36, 4), ("esp.1", 0, 2)):
+            self.put(("" if lg == "eng.1" else lg + "-") + "standings.json", standings(n, "Nottm Forest", ((4, "Up"), (6, "Europa"), (n - 3, ""), (99, "Relegation"))) if n else ""); self.sh("update_tables", config=f"MATCHES={lg}")
+            self.put("tmp/tableclock/matches", "".join(f"{epoch('2027-01-02 12:00') + i}|Brighton|Man Utd|true|pre||||20270102||||1:{lg}|1|2|7\n" for i in range(6)))
+            self.assertEqual(self.check(self.draw(f"draw_view league:{lg}", config=f"MATCHES={lg}")), frames)
 
     def test_holiday_page(self):
         for now in ("2026-12-31 06:30", "2027-06-10 09:00", "2027-01-26 09:00"): self.assertEqual(self.check(self.draw("draw_view holidays", now, "HOLIDAYS=india")), 7)

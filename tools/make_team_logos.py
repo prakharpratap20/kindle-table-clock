@@ -3,7 +3,7 @@
 
 "cricket" stands for the flags of the cricket teams (c6.png = India).
 
-Usage: tools/make_team_logos.py eng.1 uefa.champions cricket      -> device/logos/teams/[92/|72/|40/|120/|170/]ID.png
+Usage: tools/make_team_logos.py eng.1 uefa.champions cricket      -> device/logos/teams/[92/|72/|60/|40/|120/|170/]ID.png
 
 They come from the same public feed as the matches. Run it again when a new season
 brings other teams. Crests are trademarks, so they go in device/, which is not in git.
@@ -12,7 +12,7 @@ import io, json, os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageDraw, ImageOps
 
-SIZES = {92: "92", 52: "", 72: "72", 40: "40", 120: "120", 170: "170"}     # px: folder. Beside a match (CREST in clock.sh), in the list of matches, on the league page, on the page before a match, on the page of a match
+SIZES = {92: "92", 52: "", 72: "72", 60: "60", 40: "40", 120: "120", 170: "170"}     # px: folder. Beside a match (CREST in clock.sh), in the list of matches, below and in the table of a league, in one with three columns, on the page before a match, on the page of a match
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "device", "logos", "teams")
 if len(sys.argv) < 2:
     sys.exit(__doc__)

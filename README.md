@@ -219,7 +219,7 @@ Several leagues work too, most important first: with `MATCHES="uefa.champions en
 Champions League matches come first when both are on, or start, at the same time.
 
 Tap a match for its page: the teams' season and last meetings before it, then the
-score, a timeline with the goals and red cards, and four statistics, updated every minute. "League table" there opens the table and the league's next five matches.
+score, a timeline with the goals and red cards, and four statistics, updated every minute. "League table" there opens the whole table and the league's next five matches (behind a place: black = Champions League, a line = Europa League, grey = relegation).
 
 Set `CRICKET=6` for India's cricket matches too (other teams are in `config.sh`), from ESPNcricinfo's public
 feed. They come in order with the football; while one is on, and for an hour after it, it has one of the two

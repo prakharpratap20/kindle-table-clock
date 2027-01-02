@@ -1593,91 +1593,79 @@ view_matches() { # the next 8 matches: day, time, teams
   [ $y -gt 150 ] || { [ -f "$MATCHFILE" ] && nodata "No matches scheduled" || nodata "Matches need Wi-Fi"; }
 }
 
-# A league: its next 5 matches and the table. Up to 20 teams: the matches on the left and
-# the top 10 on the right; more (Champions League): the matches above the whole table.
+# A league: its whole table, in two columns or for more than 20 teams (Champions League) in three, and the next 5 matches.
 league_name() {
   case "$1" in eng.1) echo "Premier League";; uefa.champions) echo "Champions League";; fifa.world) echo "World Cup";;
     esp.1) echo "La Liga";; ita.1) echo "Serie A";; ger.1) echo "Bundesliga";; ind.1) echo "Indian Super League";; *) echo "Matches";; esac
 }
-view_league() { # view_league LEAGUE
-  t=$TABLES-$1; hx=$VW_M
-  [ -f "$LOGOS/$1-mini.png" ] && { img "$LOGOS/$1-mini.png" "$VW_M" 34; hx=$(( VW_M + 88 )); }
-  txt "$SEMI" 64 30 "$hx" 0 l "$(league_name "$1")"
-  rtxt "$REG" REG 42 46 $(( W - VW_M )) "Tap anywhere to go back"
-  box 124 "$VW_M" $(( W - 2 * VW_M )) 3 BLACK
+view_league() { # view_league LEAGUE: its whole table, and below it the next five matches
+  open_page "table:$1"; _pk=""                   # the table takes long to draw: a picture if there is one (this page itself has none)
   next_matches 5 "$1" > /tmp/tableclock.next
-  if [ "$(cat "$t" 2>/dev/null | wc -l)" -gt 20 ]; then
-    league_strip; box 336 "$VW_M" $(( W - 2 * VW_M )) 3 BLACK
-    draw_table "$t" 36 3 "$VW_M" 408 56 392 53 40 40
-  else
-    league_list; box 160 676 3 $(( H - 160 - VW_M )) BLACK
-    if [ -s "$t" ]; then draw_table "$t" 10 1 716 676 0 214 83 52 52
-    else txt "$MED" 56 540 676 0 c "The table needs Wi-Fi"; fi
-  fi
-  rm -f /tmp/tableclock.next
-}
-league_list() { # the matches one below the other, left
-  txt "$SEMI" 48 152 "$VW_M" 0 l "Next matches"; y=214; r=$(( W - VW_M - 580 ))
+  cw=287; x=6; OVER=-O
   while IFS='|' read -r who day at _ _ _ l hi ai _; do
-    [ $y -gt 214 ] && box "$y" "$VW_M" 580 1 BLACK
-    w=580
-    if has_crests; then w=444; img "$LOGOS/teams/$hi.png" "$VW_M" $(( y + 22 )); img "$LOGOS/teams/$ai.png" $(( VW_M + 580 - 52 )) $(( y + 22 )); fi
-    p=$(fitpx MED 54 $w "$(plain "$who")"); txt "$MED" "$p" $(( y + 20 + (54 - p) / 2 )) "$VW_M" "$r" c "$who"
-    txt "$REG" 44 $(( y + 80 )) "$VW_M" "$r" c "$day  ·  $at"
-    y=$(( y + 166 ))
-  done < /tmp/tableclock.next
-  [ $y -gt 214 ] || txt "$MED" 50 540 "$VW_M" "$r" c "No matches scheduled"
-}
-league_strip() { # the matches side by side, as crests
-  cw=$(( (W - 2 * VW_M) / 5 )); x=$VW_M
-  while IFS='|' read -r who day at _ _ _ l hi ai _; do
-    [ $x -gt "$VW_M" ] && box 150 "$x" 1 166 BLACK
-    r=$(( W - x - cw )); m=$(( x + cw / 2 )); [ "$at" = "time to be confirmed" ] && at="time TBC"
+    [ $x -gt 6 ] && box 866 $(( x - 1 )) 3 176 BLACK
+    [ "$at" = "time to be confirmed" ] && at="time TBC"
     v=v; case "$who" in *" v "*) ;; *) v=$(echo "$who" | sed 's/.* \([0-9]* - [0-9]*\) .*/\1/');; esac
-    if [ -f "$LOGOS/teams/72/$hi.png" ] && [ -f "$LOGOS/teams/72/$ai.png" ]; then
-      g=22; [ "$v" = v ] || g=46
-      img "$LOGOS/teams/72/$hi.png" $(( m - g - 72 )) 148; img "$LOGOS/teams/72/$ai.png" $(( m + g )) 148
-      txt "$REG" 42 162 "$x" "$r" c "$v"
-    else txt "$MED" "$(fitpx MED 42 $(( cw - 20 )) "$(plain "$who")")" 162 "$x" "$r" c "$who"; fi
-    txt "$MED" 42 232 "$x" "$r" c "$day"; txt "$REG" "$(fitpx REG 42 $(( cw - 20 )) "$at")" 276 "$x" "$r" c "$at"
+    m=$(( x + cw / 2 )); z=92; g=26; [ "$v" = v ] || { z=72; g=58; }
+    if has_crests $z; then
+      img "$LOGOS/teams/$z/$hi.png" $(( m - g - z )) $(( 904 - z / 2 )); img "$LOGOS/teams/$z/$ai.png" $(( m + g )) $(( 904 - z / 2 ))
+      if [ "$v" = v ]; then mid REG 54 904 $(( m - g )) $(( 2 * g )) v; else mid SEMI 54 904 $(( m - g + 4 )) $(( 2 * g - 8 )) "$v"; fi
+    else mid MED 54 904 $(( x + 14 )) $(( cw - 28 )) "$who"; fi
+    mid REG 50 977 $(( x + 14 )) $(( cw - 28 )) "$day"; mid SEMI 60 1028 $(( x + 14 )) $(( cw - 28 )) "$at"
     x=$(( x + cw ))
   done < /tmp/tableclock.next
-  [ $x -gt "$VW_M" ] || txt "$MED" 50 200 0 0 c "No matches scheduled"
+  [ $x -gt 6 ] || mid MED 60 954 40 1368 "No matches scheduled"
+  rm -f /tmp/tableclock.next; OVER=""
 }
-# draw_table FILE TEAMS COLUMNS LEFT WIDTH GAP TOP ROW-HEIGHT PX CREST: one awk works out all
-# the positions, because starting a program for each text would take seconds on the Kindle.
+view_table() { # view_table LEAGUE: what of that page stays the same between two matches
+  t=$TABLES-$1; n=$(cat "$t" 2>/dev/null | wc -l); cols=2; w=713; px=62; z=60; cz=60; OVER=-O
+  if [ "$n" -gt 20 ]; then cols=3; w=472; px=46; z=46; cz=40; fi
+  panel 842 6 1436 224
+  if [ "$n" -eq 0 ]; then panel 6 6 1436 824; mid MED 64 418 40 1368 "The table needs Wi-Fi"
+  else
+    c=0; while [ $c -lt $cols ]; do panel 6 $(( 6 + c * (w + 10) )) "$w" 824; c=$((c + 1)); done
+    draw_table "$t" $cols "$w" $px $z $cz
+  fi
+  hx=34; [ -f "$LOGOS/$1-tiny.png" ] && { img "$LOGOS/$1-tiny.png" 32 14; hx=90; }
+  mid SEMI $(( px * 3 / 4 )) 38 $hx $(( w - (cols == 2 ? 290 : 180) - hx )) "$(league_name "$1")" l
+  OVER=""
+}
+# draw_table FILE COLUMNS WIDTH PX BADGE CREST: one awk works out all places, which is much
+# faster than measuring each text in the shell. Each column has its own frame. The badge behind a place:
+# black = as good as the first place, a line = the other good ones (Europa League), grey = relegated or out.
 draw_table() {
-  cr=$LOGOS/teams; [ "${10}" = 52 ] || cr=$cr/${10}
-  { plain "$(cut -d'|' -f3 "$1")"; echo "=="; head -n "$2" "$1"; } |
-  awk -F'|' -v teams="$2" -v cols="$3" -v left="$4" -v w="$5" -v gap="$6" -v top="$7" -v rh="$8" -v px="$9" -v cz="${10}" \
-    -v mw="$MED_W" -v rw="$REG_W" -v sw="$SEMI_W" '
+  { plain "$(cut -d'|' -f3 "$1")"; echo "=="; cat "$1"; } |
+  awk -F'|' -v teams="$(wc -l < "$1")" -v cols="$2" -v w="$3" -v px="$4" -v z="$5" -v cz="$6" -v mw="$MED_W" -v rw="$REG_W" -v sw="$SEMI_W" '
     function tw(s, f, p,  i, j, v) { v = 0
+      if (substr(s, 1, 1) == "-") s = "+" substr(s, 2)      # drawn as a real minus sign, as wide as a plus
       for (i = 1; i <= length(s); i++) if ((j = index(A, substr(s, i, 1))) > 0) v += F[f, j]
       return int(v * p / 1000 + 0.5) }
-    function right(f, p, y, x, s) { printf "T|%s|%d|%d|%d|%s\n", f, p, y, x - tw((substr(s, 1, 1) == "-") ? "+" substr(s, 2) : s, f, p), s }
+    function text(f, p, cy, x, s, white) { printf "T|%s|%d|%d|%d|%s|%s\n", f, p, cy - int(p * 0.516), x, s, white }
+    function right(f, p, cy, x, s) { text(f, p, cy, x - tw(s, f, p), s) }
+    function wider(k, s, f, p,  v) { v = tw(s, f, p); if (v > C[k]) C[k] = v }
     BEGIN { A = " !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
       n = split(mw, a, " "); for (i = 1; i <= n; i++) F["M", i] = a[i]
       n = split(rw, a, " "); for (i = 1; i <= n; i++) F["R", i] = a[i]
-      n = split(sw, a, " "); for (i = 1; i <= n; i++) F["S", i] = a[i]
-      per = teams / cols; gd = (cols == 1); hp = int(px * 0.72) }
+      n = split(sw, a, " "); for (i = 1; i <= n; i++) F["S", i] = a[i] }
     $0 == "==" { names = NR; next }
     !names { N[NR] = $0; next }
-    { k = NR - names - 1; c = int(k / per); r = k % per; x = left + c * (w + gap); y = top + r * rh; ty = y + int((rh - px) / 2)
-      xp = x + w - int(px * (gd ? 3.5 : 1.75)); xn = x + int(px * 1.25) + cz + 12
-      if (r == 0) { hy = top - hp - 8
-        right("R", hp, hy, x + w, "Pts"); right("R", hp, hy, xp, "P"); if (gd) right("R", hp, hy, x + w - int(px * 1.75), "GD")
-        if (c) printf "B|%d|%d|2|%d\n", top - 32, x - int(gap / 2) - 1, per * rh + 32 }
-      else if ($7 != zone) printf "B|%d|%d|%d|2\n", y - 1, x, w      # the places from here on mean something else
-      zone = $7
-      right("R", px, ty, x + int(px * 0.95), $1); printf "I|%s|%d|%d\n", $2, x + int(px * 1.25), y + int((rh - cz) / 2)
-      p = px; room = xp - int(px * 0.8) - xn; nw = tw(N[k + 1], "M", px); if (nw > room) p = int(px * room / nw)
-      printf "T|M|%d|%d|%d|%s\n", p, ty + int((px - p) / 2), xn, $3
-      right("R", px, ty, xp, $4); if (gd) right("R", px, ty, x + w - int(px * 1.75), $5); right("S", px, ty, x + w, $6) }' |
-  while IFS='|' read -r k a b c d e; do
+    { L[++m] = $0; wider("pts", $6, "S", px + 6); wider("gd", $5, "R", px); wider("p", $4, "R", px) }
+    END { hp = int(px * 0.72); wider("pts", "Pts", "R", hp); wider("gd", "GD", "R", hp); wider("p", "P", "R", hp)
+      per = int((m + cols - 1) / cols); rh = int(760 / (per < 9 ? 9 : per)); split(L[1], a, "|"); best = a[7]
+      for (k = 0; k < m; k++) { split(L[k + 1], a, "|"); c = int(k / per); x = 6 + c * (w + 10); cy = 62 + int(rh * (k % per + 0.5))
+        r1 = x + w - 28; r2 = r1 - C["pts"] - int(px * 0.34); r3 = (cols == 2) ? r2 - C["gd"] - int(px * 0.34) : r2      # no room for the goals in three columns
+        if (k % per == 0) { right("R", hp, 38, r1, "Pts"); if (cols == 2) right("R", hp, 38, r2, "GD"); right("R", hp, 38, r3, "P") }
+        b = (a[7] == "") ? "" : (a[7] == best) ? "black" : (a[7] ~ /[Rr]elegat|[Ee]liminat/) ? "grey" : "line"
+        if (b != "") printf "G|%s%d|%d|%d\n", b, z, x + 22, cy - int(z / 2)
+        p = int(px * 0.9); f = (b == "") ? "M" : "S"; text(f, p, cy, x + 22 + int((z - tw(a[1], f, p)) / 2), a[1], b == "black" ? "white" : "")
+        xc = x + 22 + z + int(px / 3); printf "I|%s|%d|%d\n", a[2], xc, cy - int(cz / 2)
+        xn = xc + cz + int(px * 0.3); room = r3 - C["p"] - 12 - xn; p = px; while (p > 20 && tw(N[k + 1], "M", p) > room) p--
+        text("M", p, cy, xn, a[3]); right("R", px, cy, r3, a[4]); if (cols == 2) right("R", px, cy, r2, a[5]); right("S", px + 6, cy, r1, a[6]) } }' |
+  while IFS='|' read -r k a b c d e f; do
     case $k in
-      T) case $a in M) f=$MED;; S) f=$SEMI;; *) f=$REG;; esac; txt "$f" "$b" "$c" "$d" 0 l "$e";;
-      I) [ -f "$cr/$a.png" ] && img "$cr/$a.png" "$b" "$c";;
-      B) box "$a" "$b" "$c" "$d" BLACK;;
+      T) case $a in M) a=$MED;; S) a=$SEMI;; *) a=$REG;; esac; txt "$a" "$b" "$c" "$d" 0 l "$e" "$f";;
+      I) [ -f "$LOGOS/teams/$6/$a.png" ] && img "$LOGOS/teams/$6/$a.png" "$b" "$c";;
+      G) img "$DIR/fonts/badges/$a.png" "$b" "$c";;
     esac
   done
 }
@@ -2092,7 +2080,7 @@ draw_view() { # draw_view NAME: one of the full-screen views
   case "$1" in
     time) view_time;; stopwatch) view_stopwatch;; timer) view_timer;; timeup) view_timeup;; weather) view_weather;; aqi) view_aqi;;
     holidays) view_holidays;; calendar) view_calendar;; matches) view_matches;; countdown) view_countdown;;
-    league:*) view_league "${1#*:}";;
+    league:*) view_league "${1#*:}";; table:*) view_table "${1#*:}";;
     match:*) view_match "${1#*:}";;
     story) view_story;;
   esac
@@ -2136,6 +2124,7 @@ pic_key() { # pic_key VIEW: all that its page depends on; nothing if it is alway
   case $1 in
     weather) load_weather; [ -n "$T" ] && echo "$(date +%Y%m%d%H) $(stale) $(icon "$C") $(cksum < "$WEATHER")";;
     holidays|calendar) date +%Y%m%d;;
+    table:*) [ -s "$TABLES-${1#*:}" ] && cksum < "$TABLES-${1#*:}";;
     countdown) [ ! -f "$CDMONTH" ] && [ -s "$CDFILE" ] && echo "$(date +%Y%m%d) $(cat "$CDFILE")";;
   esac
 }
@@ -2147,7 +2136,8 @@ open_page() { # draw a view, or copy its picture if nothing has changed since
   [ -n "$_pk" ] && pic_save "$1" && echo "$_pk" > "$PICS/$1.key"
 }
 prepare_page() { # on the home screen: make the picture of one page that has none; fails if all are ready
-  for _v in weather holidays countdown calendar; do
+  _l=""; [ "$MATCHES" = off ] || for _v in $MATCHES; do _l="$_l table:$_v"; done
+  for _v in weather holidays countdown calendar $_l; do
     _pk=$(pic_key "$_v"); [ -n "$_pk" ] || continue
     pic_ready "$_v" "$_pk" && continue
     pic_save back || return 1
