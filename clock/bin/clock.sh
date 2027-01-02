@@ -112,7 +112,7 @@ layout() {
   # Across the bottom: the news.
   LW=914; MG=24                                   # left column width with its gap, margin of what is in the frames
   TTOP=28; DIGW=193; COLW=91                      # the time: its digits are images (fonts/time), this wide
-  DTOP=392; DPX=66; DIC=49                        # the date: top, text px, its symbol
+  DTOP=392; DPX=66; DIC=49; BIC=76                # the date: top, text px, its symbol, the battery
   BDX=604; BDY=390                                # the timer beside it
   XL=6; FLW=902; FR=918; FRW=524; FW=1436         # frames: left and width of the two columns, width across both
   NY=892; NH=174                                  # the news
@@ -151,12 +151,22 @@ draw_time() {
     if [ "$c" = : ]; then img "$DIR/fonts/time/colon.png" "$x" "$TTOP"; x=$(( x + COLW ))
     else img "$DIR/fonts/time/$c.png" "$x" "$TTOP"; x=$(( x + DIGW )); fi
   done
-  # calendar symbol, then the date, centred together
-  dl="$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"; dw=$LW
-  timer_state; BADGE=""; [ "$TS" != set ] && { dl="$(date '+%a, ')$(num "$(date +%d)")$(date '+ %b')$ap"; dw=$(( BDX + 10 )); }      # shorter, for the timer beside it
-  p=$(fitpx SEMI "$DPX" $(( dw - 2 * MG - DIC - 18 )) "$dl"); x=$(( (dw - DIC - 18 - $(textw SEMI "$p" "$dl")) / 2 ))
+  # calendar symbol, the date and the battery, centred together
+  dl="$(date '+%A, ')$(num "$(date +%d)")$(date '+ %B')$ap"; dw=$LW; bw=0; set -- $(battery); bt=""
+  timer_state; BADGE=""
+  if [ "$TS" != set ]; then dl="$(date '+%a, ')$(num "$(date +%d)")$(date '+ %b')$ap"; dw=$(( BDX + 10 ))      # shorter, for the timer beside it, which takes the place of the battery
+  else case $1 in ''|*[!0-9]*) ;; *)
+    bt=$1%; bw=$(( 44 + BIC + 12 + $(textw SEMI "$DPX" "$bt") )); dl="$(date '+%a, ')$(num "$(date +%d)")$(date '+ %B')$ap"
+    bi=$(( ($1 + 2) / 5 * 5 )); charged "$2" && bi=${bi}c;; esac
+  fi
+  p=$(fitpx SEMI "$DPX" $(( dw - 2 * MG - DIC - 18 - bw )) "$dl"); dt=$(textw SEMI "$p" "$dl"); [ -n "$bt" ] && bw=$(( 44 + BIC + 12 + $(textw SEMI "$p" "$bt") ))
+  x=$(( (dw - DIC - 18 - dt - bw) / 2 ))
   img "$DIR/fonts/calendar.png" "$x" $(( DTOP + 9 ))
   txt "$SEMI" "$p" $(( DTOP + (DPX - p) * 794 / 1000 )) $(( x + DIC + 18 )) 0 l "$dl"
+  if [ -n "$bt" ]; then
+    x=$(( x + DIC + 18 + dt + 44 )); img "$DIR/fonts/battery/$bi.png" "$x" $(( DTOP + 13 ))
+    txt "$SEMI" "$p" $(( DTOP + (DPX - p) * 794 / 1000 )) $(( x + BIC + 12 )) 0 l "$bt"
+  fi
   [ "$TS" != set ] && draw_badge
 }
 draw_badge() { # the timer, while it is on or paused, right of the date
@@ -2342,6 +2352,10 @@ battery() { # "99 Full": percent and state, nothing if unknown
   for _d in /sys/class/power_supply/*; do
     [ -f "$_d/capacity" ] && { echo "$(cat "$_d/capacity") $(cat "$_d/status" 2>/dev/null)"; return; }
   done
+}
+charged() { # charged STATE: is the battery being charged now? (the state the Kindle gives lags behind limit_charge)
+  if [ -f "$CHARGER/mode" ]; then [ "$(cat "$CHARGER/mode" 2>/dev/null)" = 5 ] && [ "$(cat "$CHARGER/connected" 2>/dev/null)" = 1 ] && [ "$1" != Full ]
+  else [ "$1" = Charging ]; fi
 }
 online() { # when the internet last worked (epoch), nothing if not yet
   for _f in "$WEATHER_OK" "$MATCHES_OK" "$NEWS_OK"; do [ -s "$_f" ] && echo "$(cat "$_f")"; done | sort -n | tail -n 1

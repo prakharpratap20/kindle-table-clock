@@ -125,6 +125,7 @@ Open **KUAL → Table Clock**:
   Kindle turns on (about 2 minutes after boot, once the Kindle has finished loading).
   **OFF** undoes this.
 
+The battery level is beside the date, with a bolt in it while it is being charged.
 Keep the Kindle **plugged into a charger**. The clock keeps it awake, so the battery
 lasts about a day without power.
 

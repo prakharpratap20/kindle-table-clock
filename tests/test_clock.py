@@ -43,6 +43,36 @@ class Time(ClockTest):
         self.assertEqual(self.sh("date +%H:%M", config='TZ="IST-5:30"'), "12:00")
 
 
+class Battery(ClockTest):       # beside the date
+    D, W = "sys/class/power_supply/x-battery", "sys/devices/system/wario_charger/wario_charger0"
+
+    def line(self, cap, state="Discharging", now=None, config="", mode=None):      # -> the texts and the symbol in the date line
+        os.makedirs(self.p(self.D), exist_ok=True); self.put(self.D + "/capacity", f"{cap}\n"); self.put(self.D + "/status", state + "\n")
+        if mode is not None: os.makedirs(self.p(self.W), exist_ok=True); self.put(self.W + "/mode", f"{mode}\n"); self.put(self.W + "/connected", "1\n")
+        self.c = [c for c in self.draw("draw_time", now, config) if "fonts/time" not in str(c.o.get("file"))]
+        return self.texts(self.c), [x[8:-4] for x in self.images(self.c) if x.startswith("battery/")]
+
+    def test_level(self):
+        for cap, icon in ((100, "100"), (98, "100"), (97, "95"), (80, "80"), (53, "55"), (52, "50"), (3, "5"), (2, "0"), (0, "0")):
+            self.assertEqual(self.line(cap), (["Thu, 31 December  ·  AM", f"{cap}%"], [icon])); self.assertTrue(os.path.exists(f"{CLOCK}/fonts/battery/{icon}.png")); self.assertTrue(os.path.exists(f"{CLOCK}/fonts/battery/{icon}c.png"))
+        self.assertEqual(self.line(""), (["Thursday, 31 December  ·  AM"], []))
+
+    def test_bolt_while_charging(self):
+        self.assertEqual(self.line(60, "Charging")[1], ["60c"]); self.assertEqual(self.line(99, "Full")[1], ["100"])
+        for mode, state, icon in ((5, "Charging", "75c"), (5, "Discharging", "75c"), (4, "Charging", "75"), (0, "Charging", "75"), (5, "Full", "75")): self.assertEqual(self.line(75, state, mode=mode)[1], [icon], (mode, state))
+
+    def test_fits_and_is_centred(self):
+        for now in [f"2026-{m:02}-{d} 12:30" for m in range(1, 13) for d in (23, 28)]:
+            for cap in (9, 100):
+                self.line(cap, now=now); cal, date, bat, pct = self.c[-4:]
+                end = lambda c: c.left + int(self.sh(f'textw SEMI {c.px} "$(plain "{c.text}")"'))
+                right = end(pct); self.assertGreaterEqual(cal.x, 24, now); self.assertLessEqual(right, 890, now); self.assertAlmostEqual(cal.x, 914 - right, delta=3, msg=now)
+                self.assertLess(end(date) + 20, bat.x); self.assertLess(bat.x + 76, pct.left); self.assertGreaterEqual(date.px, 56)
+
+    def test_timer_takes_its_place(self):
+        self.put("tmp/tableclock.timer", "off 3000 5\n"); t, icons = self.line(80); self.assertEqual(icons, []); self.assertNotIn("80%", t); self.assertTrue(any("Paused" in x for x in t))
+
+
 class Calendar(ClockTest):
     def test_date_maths(self):
         out = self.sh("\n".join(f"echo $(dow {d.year} {d.month} {d.day}) $(mdays {d.year} {d.month}) $(jdn {d.year} {d.month} {d.day})" for d in DATES))
