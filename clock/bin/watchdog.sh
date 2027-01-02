@@ -11,11 +11,15 @@ SRC=${SRC:-/mnt/us/extensions/clock}
 RUN=/tmp/tableclock
 GOOD=$SRC/good
 STALE=180
+CHARGER=/sys/devices/system/wario_charger/wario_charger0
 WELL=${WD_WELL:-20}         # checks in a row that make a version a good one
 echo $$ > /tmp/tableclock-watchdog.pid
 log() { echo "$(date '+%m-%d %H:%M:%S') $*"; }
 name() { cat "$1/version" 2>/dev/null || echo "(unknown)"; }
 
+charge() { # charge normally again, if the clock had limited it (limit_charge in clock.sh)
+  [ -f "$SRC/charge_limited" ] && echo 1 > "$CHARGER/allow_charging" && rm -f "$SRC/charge_limited"
+}
 keep_good() { # the running version works: keep a copy, if it isn't there yet
   [ -d "$SRC/bin" ] && [ -f "$RUN/bin/start.sh" ] && [ -f "$RUN/version" ] || return
   cmp -s "$RUN/version" "$GOOD/version" && return
@@ -29,6 +33,7 @@ go_back() { # put the last good version back; fails if there is none or it is th
   [ -f "$GOOD/version" ] && [ -f "$GOOD/bin/start.sh" ] || return 1
   [ -f "$SRC/bin/start.sh" ] && cmp -s "$RUN/version" "$GOOD/version" && return 1
   log "version $(name "$RUN") keeps failing; going back to $(name "$GOOD")"
+  charge      # that version may not know about the limit
   for f in bin fonts holidays config.sh; do [ ! -e "$GOOD/$f" ] || cp -r "$GOOD/$f" "$SRC/"; done      # sync_version stays, so the bad version isn't fetched again
 }
 
@@ -36,6 +41,10 @@ log "watchdog started"
 restarts=""; well=0; was=""
 while sleep "${WD_EVERY:-30}"; do
   [ -f /tmp/tableclock.exited ] && { log "clock exited normally; watchdog stopping"; exit 0; }
+  # the clock keeps the battery above 50%; if it doesn't, charge
+  if [ -f "$SRC/charge_limited" ]; then for c in /sys/class/power_supply/*/capacity; do
+    [ -f "$c" ] && [ "$(cat "$c")" -lt 50 ] 2>/dev/null && charge && log "battery below 50%; charging normally"
+  done; fi
   pid=$(cat /tmp/tableclock.pid 2>/dev/null)
   beat=$(cat /tmp/tableclock.alive 2>/dev/null)
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -61,6 +70,7 @@ while sleep "${WD_EVERY:-30}"; do
     echo 3 > /sys/class/graphics/fb0/rotate 2>/dev/null
     # the clock was stopped while reconnecting Wi-Fi (wifi_reconnect in clock.sh): turn it back on
     [ -f "$SRC/wifi_off" ] && lipc-set-prop com.lab126.cmd wirelessEnable 1 && rm -f "$SRC/wifi_off"
+    charge
     lipc-set-prop com.lab126.powerd preventScreenSaver 0
     start lab126_gui 2>/dev/null || /etc/init.d/framework start 2>/dev/null
     exit 0

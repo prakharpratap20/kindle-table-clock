@@ -199,6 +199,49 @@ class WatchOver(ClockTest):
         self.assertRegex(self.sh("MINS=60; watch_over"), r"health: battery")
 
 
+class Charging(ClockTest):
+    W, B, FLAG = "sys/devices/system/wario_charger/wario_charger0", "sys/class/power_supply/x-battery", "mnt/us/extensions/clock/charge_limited"
+
+    def kindle(self, cap, mode, connected=1):
+        for d in (self.W, self.B): os.makedirs(self.p(d), exist_ok=True)
+        for f, v in (("mode", mode), ("connected", connected), ("allow_charging", "")): self.put(f"{self.W}/{f}", f"{v}\n")
+        self.put(self.B + "/capacity", f"{cap}\n"); self.put(self.B + "/status", "Full\n")
+
+    def limit(self, cap, mode, limit="80", connected=1):      # -> the mode afterwards: writing 1 to allow_charging gives 5
+        self.kindle(cap, mode, connected); self.out = self.sh("limit_charge", config=f"CHARGE_LIMIT={limit}")
+        return 5 if self.get(self.W + "/allow_charging") == "1\n" else int(self.get(self.W + "/mode"))
+
+    def test_the_battery_stays_between_75_and_80(self):
+        for cap, mode, want in ((100, 5, 0), (99, 0, 0), (82, 5, 0), (81, 0, 0), (81, 4, 4), (81, 5, 4), (80, 0, 4), (80, 4, 4), (80, 5, 4),
+                                (79, 5, 5), (79, 4, 4), (79, 0, 4), (76, 4, 4), (76, 5, 5), (75, 4, 5), (75, 0, 5), (30, 4, 5), (5, 0, 5), ("", 0, 5), ("x", 4, 5)):
+            self.assertEqual(self.limit(cap, mode), want, (cap, mode))
+        self.assertEqual(self.limit(70, 5, "70"), 4); self.assertEqual(self.limit(65, 4, "70"), 5)
+
+    def test_a_whole_round(self):
+        mode, cap, seen = 5, 99, []
+        for _ in range(60):
+            mode = self.limit(cap, mode); seen.append((cap, mode)); cap += {5: 1, 0: -1, 4: 0 if len(seen) < 25 else -1}[mode]
+        self.assertEqual(seen[19], (80, 4)); self.assertTrue(all(75 <= c <= 80 for c, _ in seen[19:])); self.assertIn((75, 5), seen); self.assertEqual(seen[-1][1] in (4, 5), True)
+
+    def test_off_or_without_a_cable_nothing_is_changed(self):
+        for limit in ("off", "", "100", "20", "abc"): self.assertEqual(self.limit(99, 5, limit), 5); self.assertIsNone(self.get(self.FLAG)); self.assertEqual(self.get(self.W + "/allow_charging"), "\n")
+        self.assertEqual(self.limit(99, 5, connected=0), 5); self.assertIsNone(self.get(self.FLAG))
+        shutil.rmtree(self.p(self.W)); self.assertEqual(self.sh("limit_charge && echo fine", config="CHARGE_LIMIT=80"), "fine"); self.assertEqual(self.err, "")      # another Kindle
+
+    def test_turning_the_limit_off_charges_again(self):
+        self.assertEqual(self.limit(99, 5), 0); self.assertIsNotNone(self.get(self.FLAG)); self.assertEqual(self.limit(90, 0, "off"), 5); self.assertIsNone(self.get(self.FLAG))
+
+    def test_the_log_has_one_line_for_each_change(self):
+        self.kindle(99, 5); out = self.sh('limit_charge; limit_charge; echo 80 > "%s/capacity"; limit_charge; limit_charge' % self.p(self.B), config="CHARGE_LIMIT=80")
+        self.assertEqual(len(out.splitlines()), 2); self.assertIn("battery at 99%, running from the battery down to 80% (mode 5, now 0)", out); self.assertIn("battery at 80%, running from the cable, the battery rests (mode 0, now 4)", out)
+
+    def test_once_a_minute_and_back_to_normal_on_exit(self):
+        self.kindle(99, 5); self.sh("MINS=1; watch_over", config="CHARGE_LIMIT=80"); self.assertEqual(self.get(self.W + "/mode"), "0\n")
+        for n in ("start", "stop"): self.stub(n, "exit 0")
+        full = self.moved(os.path.join(CLOCK, "bin/clock.sh")); end = full[full.index("\ncleanup() {"):]; end = end[:end.index("\n}\n") + 3]
+        self.sh(end + "cleanup", config="CHARGE_LIMIT=80"); self.assertEqual(self.get(self.W + "/allow_charging"), "1\n"); self.assertIsNone(self.get(self.FLAG))
+
+
 class StartAndWatchdog(ClockTest):
     def script(self, name, body=None):
         dst = "mnt/us/extensions/clock/bin/" + name
@@ -240,6 +283,26 @@ class StartAndWatchdog(ClockTest):
     def test_giving_up_turns_wifi_back_on(self):
         self.put("wifi", "0\n"); self.put("mnt/us/extensions/clock/wifi_off", "")
         self.watchdog(lambda p: p.poll() == 0); self.assertEqual(self.get("wifi"), "1\n")
+
+    def limited(self, cap):       # the clock had limited charging
+        w, b = "sys/devices/system/wario_charger/wario_charger0", "sys/class/power_supply/x-battery"
+        for d in (w, b): os.makedirs(self.p(d))
+        self.put(b + "/capacity", f"{cap}\n"); self.put("mnt/us/extensions/clock/charge_limited", "")
+        return lambda: (self.get(w + "/allow_charging"), self.get("mnt/us/extensions/clock/charge_limited"))
+
+    def test_giving_up_charges_normally(self):
+        state = self.limited(90); self.watchdog(lambda p: p.poll() == 0); self.assertEqual(state(), ("1\n", None))
+
+    def test_a_battery_below_half_is_charged(self):
+        for cap, want in ((49, ("1\n", None)), (50, (None, ""))):
+            with self.subTest(cap):
+                self.sleeper(); self.put("tmp/tableclock.alive", self.env()["FAKE_NOW"])
+                shutil.rmtree(self.p("sys/devices"), True); shutil.rmtree(self.p("sys/class/power_supply"), True)
+                state = self.limited(cap); self.watchdog(lambda p, end=time.time() + 1: time.time() > end); self.assertEqual(state(), want); self.assertEqual(self.out.count("below 50%"), int(cap < 50))
+
+    def test_going_back_to_an_older_version_charges_normally(self):
+        good = "mnt/us/extensions/clock/good"; self.version("tmp/tableclock", "222\n", ""); self.version(good, "111\n", 'cat "$BOX/sys/devices/system/wario_charger/wario_charger0/allow_charging" >> "$BOX/then"\n')
+        state = self.limited(90); self.watchdog(lambda p: p.poll() == 0); self.assertTrue(self.get("then").startswith("1\n")); self.assertEqual(state(), ("1\n", None))
 
     def test_restarts_a_frozen_clock(self):
         s = self.sleeper(); self.put("tmp/tableclock.alive", str(int(self.env()["FAKE_NOW"]) - 300))

@@ -14,6 +14,7 @@ MIDDLE_CARD=aqi                          # aqi | countdown: the middle card
 MATCHES=off                              # football leagues, most important first ("uefa.champions eng.1"), or off
 CRICKET=off                              # a cricket team's number at ESPNcricinfo (6 = India): its matches too, with MATCHES; or off
 NEWS=off                                 # news sources, most important first ("toi bbc"; see news_source), or off
+CHARGE_LIMIT=off                         # the most the battery is charged to, in percent (60 to 90), or off; see limit_charge
 SYNC_HOST=""                             # computer to fetch updates from (ip:port), or empty; searched for if it moves
 SYNC_KEY=""                              # shared secret that signs those updates
 SYNC_EVERY=60                            # seconds between update checks
@@ -67,6 +68,8 @@ NEWS_OK=$DIR/news_ok                       # when a news source last answered
 BEAT=/tmp/tableclock.beat                # + -NAME: when a background loop last went round (see watch_over)
 HOSTFILE=$SRC/sync_host                  # "SYNC_HOST found": where find_host last found the computer
 WIFIOFF=$SRC/wifi_off                    # exists while wifi_reconnect has Wi-Fi turned off
+CHARGER=/sys/devices/system/wario_charger/wario_charger0      # the MAX77696's controls; mode 5 = charging, 4 = off, powered by the cable, 0 = off, powered by the battery
+LIMITED=$SRC/charge_limited              # exists while limit_charge has changed how the Kindle charges
 UPTIME=${UPTIME:-/proc/uptime}
 SWFILE=/tmp/tableclock.stopwatch           # "on START" (when it was at 0, in tenths of a second of uptime) or "off ELAPSED"; no file = 0
 TMFILE=/tmp/tableclock.timer               # "on END MINUTES", "off LEFT MINUTES" (paused) or "set 0 MINUTES"
@@ -2257,8 +2260,31 @@ watch_over() { # once a minute; fails if only a restart can help. REDRAW=1: the 
     log "watch: the watchdog has died; starting it again"
     setsid nohup /bin/sh /tmp/tableclock-watchdog.sh < /dev/null >> "$SRC/watchdog.log" 2>&1 &
   fi
+  limit_charge
   if [ $((MINS % 60)) -eq 0 ]; then HFAILS=0; log "health: $(health)"; fi
   return 0
+}
+charging() { # charging on|hold|drain: normal charging; run from the cable and rest the battery; run from the battery
+  case $1 in on) echo 1 > "$CHARGER/allow_charging";; hold) echo 4 > "$CHARGER/mode";; drain) echo 0 > "$CHARGER/mode";; esac 2>/dev/null
+  if [ "$1" = on ]; then rm -f "$LIMITED"; else [ -f "$LIMITED" ] || touch "$LIMITED"; fi     # LIMITED: charging must be turned back on
+}
+limit_charge() { # once a minute: keep the battery between CHARGE_LIMIT - 5 and CHARGE_LIMIT percent; always at 100% wears it out
+  [ -f "$CHARGER/mode" ] || return 0
+  case $CHARGE_LIMIT in [6-9][0-9]) ;; *) [ ! -f "$LIMITED" ] || { charging on; log "charging: no limit; charging normally"; }; return 0;; esac
+  [ "$(cat "$CHARGER/connected" 2>/dev/null)" = 1 ] || return 0      # no cable; once it is back, the Kindle charges normally until we get here
+  set -- $(battery); _m=$(cat "$CHARGER/mode" 2>/dev/null)
+  case $1 in ""|*[!0-9]*) _w=on;; *)
+    if [ "$1" -le $((CHARGE_LIMIT - 5)) ]; then _w=on
+    elif [ "$1" -ge $((CHARGE_LIMIT + 2)) ]; then _w=drain
+    elif [ "$1" -gt "$CHARGE_LIMIT" ] && [ "$_m" = 0 ]; then _w=drain
+    elif [ "$1" -lt "$CHARGE_LIMIT" ] && [ "$_m" = 5 ]; then _w=on
+    else _w=hold; fi;;
+  esac
+  case $_w:$_m in on:5|hold:4|drain:0) ;; *) charging $_w;; esac
+  [ "$_w" = "$CHGWAS" ] && return 0
+  CHGWAS=$_w
+  case $_w in on) _t="charging to $CHARGE_LIMIT%";; hold) _t="running from the cable, the battery rests";; drain) _t="running from the battery down to $CHARGE_LIMIT%";; esac
+  log "charging: battery at ${1:-?}%, $_t (mode $_m, now $(cat "$CHARGER/mode" 2>/dev/null))"
 }
 battery() { # "99 Full": percent and state, nothing if unknown
   for _d in /sys/class/power_supply/*; do
@@ -2323,6 +2349,7 @@ cleanup() {
   rm -f "$STOP" "$VIEWFLAG" "$VIEWCUR" "$CDMONTH" "$SWFILE" "$TMFILE"
   echo 3 > /sys/class/graphics/fb0/rotate 2>/dev/null   # upright again for the Kindle UI
   [ -f "$WIFIOFF" ] && wifi_on
+  [ -f "$LIMITED" ] && charging on
   lipc-set-prop com.lab126.powerd preventScreenSaver 0
   start lab126_gui 2>/dev/null || /etc/init.d/framework start 2>/dev/null
   exit 0

@@ -44,3 +44,8 @@ NEWS=off
 # Holidays: a dot under each one on the calendar, and a line for the next one.
 # The name of a list in the holidays folder (india), or off.
 HOLIDAYS=off
+
+# Battery: the most it is charged to, in percent (60 to 90), or off. A battery that is always at
+# 100% wears out sooner. At the limit the Kindle runs from the cable and the battery rests; 5%
+# lower it is charged again. Only for Kindles with a MAX77696 charger, such as the Paperwhite 3.
+CHARGE_LIMIT=off

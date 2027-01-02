@@ -128,6 +128,9 @@ Open **KUAL → Table Clock**:
 Keep the Kindle **plugged into a charger**. The clock keeps it awake, so the battery
 lasts about a day without power.
 
+A battery that is always at 100% wears out sooner. `CHARGE_LIMIT=80` in `config.sh` keeps it between
+75% and 80% while the Kindle stays plugged in (tested on a Paperwhite 3; it needs a MAX77696 charger).
+
 ## Using it
 
 | To… | Do this |
@@ -184,6 +187,10 @@ KUAL → Table Clock → **Start clock automatically at boot: OFF**, then delete
   came back; turns the screen back; and restarts if drawing fails. Once an hour it compares its
   time with two web servers, corrects it if both say it is 3 seconds off or more, and logs a line
   about its health (battery, memory, internet, storage).
+- `CHARGE_LIMIT` (`limit_charge` in `clock.sh`) uses the charger driver's controls in
+  `/sys/devices/system/wario_charger`: charging, powered by the cable with the battery at rest, or powered
+  by the battery (to come down from 100%). Charging goes back to normal when the clock exits, when
+  the watchdog gives up or goes back to another version, and when the battery is below 50%.
 - Autostart is an Upstart job (`clock/bin/tableclock.conf`) that the KUAL menu copies
   into `/etc/upstart`.
 
