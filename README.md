@@ -191,6 +191,9 @@ KUAL → Table Clock → **Start clock automatically at boot: OFF**, then delete
   `/sys/devices/system/wario_charger`: charging, powered by the cable with the battery at rest, or powered
   by the battery (to come down from 100%). Charging goes back to normal when the clock exits, when
   the watchdog gives up or goes back to another version, and when the battery is below 50%.
+- Drawing a page takes up to 2 seconds, so the clock keeps pictures of the pages in memory (`open_page`,
+  `prepare_page` and `show_home` in `clock.sh`): they are made while the home screen is shown, and made again
+  when something on them changes. A tap wakes the main loop through a pipe (`nap`).
 - Autostart is an Upstart job (`clock/bin/tableclock.conf`) that the KUAL menu copies
   into `/etc/upstart`.
 

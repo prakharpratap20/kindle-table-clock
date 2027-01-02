@@ -39,6 +39,9 @@ MED=$DIR/fonts/Outfit-Medium.ttf
 SEMI=$DIR/fonts/Outfit-SemiBold.ttf
 STOP=/tmp/tableclock.stop
 RESTART=/tmp/tableclock.restart
+WAKE=/tmp/tableclock.wake                # a pipe: a tap ends the wait of the main loop
+FB=/dev/fb0
+PICS=$DIR/pics                           # pictures of pages that are ready to be shown (see open_page)
 VIEWFLAG=/tmp/tableclock.view            # touch -> main loop: the view to show next
 VIEWCUR=/tmp/tableclock.viewcur          # main loop -> touch: the view on screen now
 CDFILE=${CDFILE:-$SRC/countdown}         # the day the countdown ends (YYYY-MM-DD), kept across restarts
@@ -2123,6 +2126,56 @@ draw_all() {
   touch "$DRAWN"
 }
 
+# ---- Ready-made pictures: a page takes up to 2 seconds to draw, and its picture 10 ms to copy ----
+pic_save() { # pic_save NAME: what is drawn now
+  [ -n "$PICSIZE" ] || { PICSIZE=$(cat /sys/class/graphics/fb0/stride 2>/dev/null); PICSIZE=$(( ${PICSIZE:-0} * H )); mkdir -p "$PICS"; }
+  [ "$PICSIZE" -gt 0 ] && dd if="$FB" of="$PICS/$1.new" bs="$PICSIZE" count=1 2>/dev/null && mv "$PICS/$1.new" "$PICS/$1"
+}
+pic_load() { [ -s "$PICS/$1" ] && cat "$PICS/$1" > "$FB"; }
+pic_key() { # pic_key VIEW: all that its page depends on; nothing if it is always drawn anew
+  case $1 in
+    weather) load_weather; [ -n "$T" ] && echo "$(date +%Y%m%d%H) $(stale) $(icon "$C") $(cksum < "$WEATHER")";;
+    holidays|calendar) date +%Y%m%d;;
+    countdown) [ ! -f "$CDMONTH" ] && [ -s "$CDFILE" ] && echo "$(date +%Y%m%d) $(cat "$CDFILE")";;
+  esac
+}
+pic_ready() { [ -n "$2" ] && [ -s "$PICS/$1" ] && [ "$(cat "$PICS/$1.key" 2>/dev/null)" = "$2" ]; }      # pic_ready VIEW KEY
+open_page() { # draw a view, or copy its picture if nothing has changed since
+  _pk=$(pic_key "$1")
+  if pic_ready "$1" "$_pk" && pic_load "$1"; then layout; return; fi
+  draw_view "$1"
+  [ -n "$_pk" ] && pic_save "$1" && echo "$_pk" > "$PICS/$1.key"
+}
+prepare_page() { # on the home screen: make the picture of one page that has none; fails if all are ready
+  for _v in weather holidays countdown calendar; do
+    _pk=$(pic_key "$_v"); [ -n "$_pk" ] || continue
+    pic_ready "$_v" "$_pk" && continue
+    pic_save back || return 1
+    ( draw_view "$_v" )                           # not shown: there is no refresh. In a subshell, so its variables stay there
+    pic_save "$_v" && echo "$_pk" > "$PICS/$_v.key"
+    pic_load back; return 0
+  done
+  return 1
+}
+leave_home() { # keep the picture of the home screen, unless a new minute has just begun and it isn't drawn yet
+  HOMEMIN=$(date +%H%M); HOMEDAY=""
+  [ "$HOMEMIN" = "$lastmin" ] && pic_save home && { HOMEDAY=$(date +%Y%m%d); HOMECD=$(cat "$CDFILE" 2>/dev/null); }
+}
+show_home() { # show_home VIEW-BEFORE: back to the home screen; HOMELATE=1: call home_late once it is shown
+  HOMELATE=""
+  if [ -n "$1" ] && [ "$1" != main ] && [ "$HOMEDAY" = "$(date +%Y%m%d)" ] && [ "$HOMECD" = "$(cat "$CDFILE" 2>/dev/null)" ] &&
+     ! [ "$WEATHER" -nt "$DRAWN" ] && [ "$(stale)" = "$STALE" ] && pic_load home; then
+    layout; timer_state; HOMELATE=1
+    if [ "$(date +%H%M)" != "$HOMEMIN" ] || [ -n "$BADGE" ] || [ "$TS" != set ]; then draw_time; fi
+  else draw_all; fi
+  HOMEDAY=""
+}
+home_late() { # what may have changed meanwhile, but need not hold up the page
+  if [ "$NEWS" != off ] && [ "$(date +%H%M)" != "$HOMEMIN" ]; then draw_news; refresh_news; fi
+  matches_changed && redraw_matches
+  HOMELATE=""
+}
+
 # ---- Touch input --------------------------------------------------------------------
 readev() { # print "type code value" for one 16-byte input_event from fd 3
   if [ "$OD" = 1 ]; then set -- $(dd bs=16 count=1 <&3 2>/dev/null | od -An -tu2)
@@ -2168,7 +2221,7 @@ set -- main; [ "$sy" -ge 930 ] && [ "$sx" -lt 724 ] && set -- change
       [ "$v" = countdown ] && rm -f "$CDMONTH"
     fi
     log "tap at $sx,$sy -> ${v:-nothing}"
-    [ -n "$v" ] && { echo "$v" > "$VIEWFLAG.$$" && mv "$VIEWFLAG.$$" "$VIEWFLAG"; }
+    [ -n "$v" ] && { echo "$v" > "$VIEWFLAG.$$" && mv "$VIEWFLAG.$$" "$VIEWFLAG"; wake; }
     return
   fi
   now=$(date +%s); [ $((now - START)) -ge 10 ] || return
@@ -2176,7 +2229,7 @@ set -- main; [ "$sy" -ge 930 ] && [ "$sx" -lt 724 ] && set -- change
   for t in $seen; do [ $((now - t)) -lt 5 ] && keep="$keep $t"; done
   case " $keep " in *" $now "*) ;; *) keep="$keep $now";; esac
   seen=$keep
-  [ $(echo $seen | wc -w) -ge 3 ] && { log "exit gesture"; touch "$STOP"; }
+  [ $(echo $seen | wc -w) -ge 3 ] && { log "exit gesture"; touch "$STOP"; wake; }
 }
 power_loop() { # a press of the power button (KEY_POWER, released) exits the clock
   exec 3< "$1"
@@ -2185,7 +2238,7 @@ power_loop() { # a press of the power button (KEY_POWER, released) exits the clo
     [ -n "$ev" ] || { sleep 1; continue; }
     set -- $ev
     if [ "$1:$2:$3" = 1:116:0 ] && [ $(( $(date +%s) - START )) -ge 5 ]; then
-      log "power button: exit"; touch "$STOP"
+      log "power button: exit"; touch "$STOP"; wake
     fi
   done
 }
@@ -2193,24 +2246,33 @@ touch_loop() {
   exec 3< "$1"
   tx=0; ty=0; down=0; seen=""
   while [ ! -f "$STOP" ]; do
-    ev=$(readev) || continue
-    [ -n "$ev" ] || { sleep 1; continue; }
-    set -- $ev
-    if [ $down = 0 ]; then
-      case "$1:$2:$3" in 1:330:0|3:57:65535) ;;            # release events: not a press
-        3:53:*|3:0:*|3:54:*|3:1:*|1:330:*|3:57:*) down=1;; esac
-    fi
-    case "$1:$2" in
-      3:53|3:0) tx=$3;;
-      3:54|3:1) ty=$3;;
-      1:330|3:57)
-        if { [ "$1:$2" = 1:330 ] && [ "$3" = 0 ]; } || { [ "$1:$2" = 3:57 ] && [ "$3" = 65535 ]; }; then
-          if [ $down = 1 ]; then
-            on_tap $tx $ty; down=0
-          fi
-        fi;;
-    esac
+    # All events that are waiting, one on a line: a finger sends hundreds a second.
+    if [ "$OD" = 1 ]; then evs=$(dd bs=1024 count=1 <&3 2>/dev/null | od -v -An -tu2)
+    else evs=$(dd bs=1024 count=1 <&3 2>/dev/null | hexdump -v -e '8/2 "%u " "\n"'); fi
+    [ -n "$evs" ] || { sleep 1; continue; }
+    while read -r _ _ _ _ et ec ev _; do
+      if [ $down = 0 ]; then
+        case "$et:$ec:$ev" in 1:330:0|3:57:65535) ;;            # release events: not a press
+          3:53:*|3:0:*|3:54:*|3:1:*|1:330:*|3:57:*) down=1;; esac
+      fi
+      case "$et:$ec" in
+        3:53|3:0) tx=$ev;;
+        3:54|3:1) ty=$ev;;
+        1:330|3:57)
+          case "$et:$ec:$ev" in 1:330:0|3:57:65535)
+            [ $down = 1 ] && { on_tap $tx $ty < /dev/null; down=0; };;
+          esac;;
+      esac
+    done <<EOF
+$evs
+EOF
   done
+}
+wake() { [ -n "$WAKEFD" ] && echo x >&4; }      # the main loop must look now
+nap() { # wait in the main loop: a second or until a tap; a fifth of a second (busybox usleep) while digits run
+  case "$VIEW$TS" in stopwatch*|timer*|timeup*|*on) usleep 200000 2>/dev/null || sleep 1; return;; esac
+  if [ -n "$WAKEFD" ]; then read -t 1 -r _z <&4; return 0; fi
+  if [ "$VIEW" != main ]; then usleep 200000 2>/dev/null || sleep 1; else sleep 1; fi
 }
 
 # ---- Watching over the clock (bin/watchdog.sh restarts it when it crashes or freezes) ----
@@ -2398,10 +2460,11 @@ for h in /sys/class/input/event*; do
     *onkey*|*pwrkey*|*[Pp]ower*) POWERDEV=/dev/input/$(basename "$h");;
   esac
 done
-if echo x | od -An -tu2 >/dev/null 2>&1; then OD=1; else OD=0; fi
+if echo x | od -v -An -tu2 >/dev/null 2>&1; then OD=1; else OD=0; fi
 log "touch device: $TOUCHDEV, power button: ${POWERDEV:-none, three taps exit} (od=$OD)"
 START=$(date +%s)
-rm -f "$BEAT"-*
+rm -f "$BEAT"-* "$WAKE"
+mkfifo "$WAKE" 2>/dev/null; [ -p "$WAKE" ] && { exec 4<> "$WAKE"; WAKEFD=4; }      # before the helpers, which write to it
 [ -n "$TOUCHDEV" ] && start_helper touch
 [ -n "$POWERDEV" ] && start_helper power
 start_helper weather
@@ -2413,7 +2476,7 @@ echo "$ROT" > /sys/class/graphics/fb0/rotate 2>/dev/null || log "could not set r
 FBROT=$(cat /sys/class/graphics/fb0/rotate 2>/dev/null); log "rotation $ROT (fb=$FBROT)"
 sleep 2   # give the first weather fetch a moment
 draw_all; refresh flash
-lastmin=$(date +%H%M); lastday=$(date +%d); MINS=0   # not a short name: the views use those, and a word in here would stop the clock
+lastmin=$(date +%H%M); lastday=$(date +%d); PREPARE=1; MINS=0   # not a short name: the views use those, and a word in here would stop the clock
 while [ ! -f "$STOP" ]; do
   if [ -f "$RESTART" ]; then   # an update arrived: start the new version, keep the UI stopped
     rm -f "$RESTART"; log "restarting with the update"
@@ -2423,12 +2486,14 @@ while [ ! -f "$STOP" ]; do
   if [ -f "$VIEWFLAG" ]; then   # a tap: open a section full screen, or go back to the clock
     v=$(cat "$VIEWFLAG"); rm -f "$VIEWFLAG"; t0=$(date +%s)
     was=$VIEW
-    if [ "$v" = main ]; then VIEW=main; draw_all
+    HOMELATE=""; [ "$was" = main ] && [ "$v" != main ] && leave_home
+    if [ "$v" = main ]; then VIEW=main; show_home "$was"
     elif [ "$v" = "$was" ] && { [ "$v" = stopwatch ] || [ "$v" = timer ]; }; then VIEWAT=$(date +%s); tool_again; continue      # one of its buttons
-    else VIEW=$v; VIEWAT=$(date +%s); draw_view "$VIEW"; fi
+    else VIEW=$v; VIEWAT=$(date +%s); open_page "$VIEW"; fi
     echo "$VIEW" > "$VIEWCUR"
     if [ "$was" = "$VIEW" ]; then refresh; else refresh flash; fi   # paging in the picker: no flash
-    SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
+    [ -n "$HOMELATE" ] && home_late
+    PREPARE=1; SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
     case "$VIEW" in match:*) MID=${VIEW#*:}; MNEXT=0; for x in "$MPAGE"-*; do [ "$x" = "$MPAGE-$MID" ] || rm -f "$x"; done;; esac
     log "view: $VIEW ($(( $(date +%s) - t0 )) s)"
   fi
@@ -2458,7 +2523,7 @@ while [ ! -f "$STOP" ]; do
   fi
   now=$(date +%H%M)
   if [ "$now" != "$lastmin" ]; then
-    lastmin=$now; MINS=$((MINS + 1))
+    lastmin=$now; MINS=$((MINS + 1)); PREPARE=1
     date +%s > /tmp/tableclock.alive.$$ && mv /tmp/tableclock.alive.$$ /tmp/tableclock.alive
     watch_over || { for p in $PIDS; do kill "$p" 2>/dev/null; done; exit 1; }      # the watchdog restarts us
     if [ -n "$REDRAW" ]; then REDRAW=""; echo "$VIEW" > "$VIEWFLAG"; VIEW=""; continue; fi
@@ -2484,7 +2549,8 @@ while [ ! -f "$STOP" ]; do
   elif [ "$VIEW" = main ] && [ "$MATCHES" != off ] && { [ "$MATCHFILE" -nt "$MDRAWN" ] || [ "$CRICKFILE" -nt "$MDRAWN" ]; }; then
     redraw_matches
   fi
-  # In a view, or while the timer runs, look 5 times a second (busybox usleep); otherwise once a second.
-  if [ "$VIEW" != main ] || [ "$TS" = on ]; then usleep 200000 2>/dev/null || sleep 1; else sleep 1; fi
+  # Nothing else to do on the home screen: make the pages ready, one at a time.
+  if [ "$VIEW" = main ] && [ -n "$PREPARE" ] && [ ! -f "$VIEWFLAG" ]; then prepare_page || PREPARE=""; fi
+  [ -f "$VIEWFLAG" ] || nap
 done
 cleanup

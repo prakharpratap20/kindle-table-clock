@@ -1,5 +1,5 @@
 """Time, calendar, holidays, weather, air quality, countdown, views and touch."""
-import json, calendar, datetime as dt, glob, os, re, struct, subprocess, unittest
+import json, calendar, datetime as dt, glob, os, re, struct, subprocess, time, unittest
 from harness import Call, CLOCK, ROOT, SHELL, ClockTest, air, cricket, cricket_page, epoch, forecast, scoreboard, standings, summary
 
 DATES = [dt.date(2024, 2, 29), dt.date(2026, 12, 31), dt.date(2027, 1, 1), dt.date(2027, 3, 21), dt.date(2028, 2, 29), dt.date(2100, 3, 1)]
@@ -1019,9 +1019,76 @@ class Touch(ClockTest):
         out = self.sh('OD=1; on_tap() { echo "$1 $2"; touch "$STOP"; }; touch_loop "$BOX/ev"')
         self.assertEqual(out, "300 700")
 
+    def test_a_finger_that_moves_is_one_tap(self):
+        move = [(i * 10, 3, c, 200 + i) for i in range(150) for c in (53, 54)]
+        self.ev((0, 3, 57, 5), *move, (1600, 3, 57, -1), (1700, 3, 57, 6), (1700, 3, 53, 9), (1700, 3, 54, 8), (1750, 3, 57, -1))
+        out = self.sh('OD=1; on_tap() { echo "$1 $2"; [ $1 = 9 ] && touch "$STOP"; }; touch_loop "$BOX/ev"'); self.assertEqual(out, "349 349\n9 8")
+
+    def test_a_tap_ends_the_wait(self):
+        nap = 'mkfifo "$WAKE"; exec 4<> "$WAKE"; WAKEFD=4; POWERDEV=x; START=0; VIEW=main; TS=set; echo main > "$VIEWCUR"\n'
+        self.sh(nap + "( /bin/sleep 0.2; on_tap 200 1047 ) & read -r x <&4; echo woken $x > $BOX/w", timeout=5); self.assertEqual(self.get("w"), "woken x\n")
+        self.assertEqual(self.sh('usleep() { echo short; }; sleep() { echo long; }; for v in main weather stopwatch timer timeup; do VIEW=$v; TS=set; nap; done; VIEW=main; TS=on; nap').split(), "long short short short short short".split())
+
     def test_power_button(self):
         self.ev((0, 1, 116, 1), (90, 1, 116, 0))
         self.assertIn("power button: exit", self.sh('OD=1; START=0; power_loop "$BOX/ev"'))
+
+
+class Pictures(ClockTest):      # pages that are ready to be shown
+    CONFIG = "AQI_SCALE=off; HOLIDAYS=india; MIDDLE_CARD=countdown; WEEK_START=mon; NEWS=toi"
+    PRE = 'FB=$BOX/fb; lastmin=$(date +%H%M); TS=set\n'
+
+    def setUp(self):
+        super().setUp(); self.put("sys/class/graphics/fb0/stride", "1448\n"); self.weather(); self.put("mnt/us/extensions/clock/countdown", "2027-03-19\n"); self.touch(-60)
+        # the screen is a file: what was drawn since it was last cleared
+        self.stub("fbink", 'printf "%s|" "$@" >> "$BOX/calls"; echo >> "$BOX/calls"; case "$*" in *" -s"*) exit;; *top=0,left=0,width=1448,height=1072*) : > "$BOX/fb";; esac; printf "%s|" "$@" >> "$BOX/fb"; echo >> "$BOX/fb"')
+
+    def touch(self, s, f="tmp/tableclock/weather"): t = time.time() + s; os.utime(self.p(f), (t, t))
+
+    def run_(self, script, now=None, config=""):      # -> what was drawn, and the screen
+        self.put("calls", ""); self.out = self.sh(self.PRE + script, now, config); self.assertEqual(self.err, ""); return self.get("calls").splitlines(), self.get("fb")
+
+    def test_a_page_is_drawn_once(self):
+        for v in ("weather", "holidays", "calendar", "countdown"):
+            first, a = self.run_(f"open_page {v}"); again, b = self.run_(f"box 0 0 1448 1072 BLACK; open_page {v}")
+            self.assertGreater(len(first), 5, v); self.assertEqual(len(again), 1, v); self.assertEqual(a, b, v)
+        for v in ("time", "matches", "story"): self.run_(f"open_page {v}"); self.assertGreater(len(self.run_(f"open_page {v}")[0]), 1, v)
+
+    def test_a_page_is_drawn_again_when_something_changed(self):
+        drawn = lambda v, **kw: len(self.run_(f"open_page {v}", **kw)[0]) > 1
+        for v in ("weather", "holidays", "calendar", "countdown"): drawn(v); self.assertFalse(drawn(v), v)
+        self.assertTrue(drawn("weather", now="2026-12-31 07:00")); self.assertFalse(drawn("holidays", now="2026-12-31 07:00"))
+        drawn("weather"); self.weather(T=9); self.assertTrue(drawn("weather"))
+        for v in ("holidays", "calendar", "countdown"): self.assertTrue(drawn(v, now="2027-01-01 00:00"), v)
+        drawn("countdown"); self.put("mnt/us/extensions/clock/countdown", "2027-04-01\n"); self.assertTrue(drawn("countdown")); self.assertFalse(drawn("countdown"))
+        self.put("tmp/tableclock.cdmonth", "2027 3\n"); self.assertTrue(drawn("countdown")); self.assertTrue(drawn("countdown"))          # the picker is always drawn
+        os.remove(self.p("tmp/tableclock.cdmonth")); self.assertFalse(drawn("countdown"))
+
+    def test_pages_are_made_ready_on_the_home_screen(self):
+        calls, fb = self.run_('draw_all; cp "$FB" "$BOX/home"; n=0; while prepare_page; do n=$((n + 1)); cmp "$FB" "$BOX/home" || echo differs; done; echo $n')
+        self.assertEqual(self.out, "4"); self.assertFalse([c for c in calls if "|-s" in c])          # nothing was shown
+        for v in ("weather", "holidays", "calendar", "countdown"): self.assertEqual(self.run_(f"open_page {v}")[0], [], v)
+        self.assertEqual(self.run_("prepare_page || echo ready")[0], []); self.assertEqual(self.out, "ready")
+
+    GO = "draw_all; leave_home; open_page weather; : > $BOX/calls\n"
+
+    def test_back_to_the_home_screen(self):
+        calls, fb = self.run_('draw_all; cp "$FB" "$BOX/home"; leave_home; open_page weather; : > $BOX/calls; show_home weather; cmp "$FB" "$BOX/home" && echo same; home_late')
+        self.assertEqual((self.out, calls), ("same", []))
+        later = self.GO + 'FAKE_NOW=$((FAKE_NOW + 60)); show_home weather; echo "shown" >> $BOX/calls; home_late'        # a minute later: the time, and then the news
+        calls, _ = self.run_(later); i = calls.index("shown"); self.assertTrue(any("fonts/time" in c for c in calls[:i])); self.assertFalse(any("fonts/frames" in c for c in calls)); self.assertTrue(any("News" in c for c in calls[i:]))
+
+    def test_home_is_drawn_again_when_something_changed(self):
+        full = lambda change, before=self.GO: any("fonts/frames" in c for c in self.run_(before + change + "; show_home weather")[0])
+        self.assertFalse(full(":")); self.assertTrue(full("FAKE_NOW=$((FAKE_NOW + 86400))")); self.assertTrue(full('echo 2027-05-05 > "$CDFILE"')); self.put("mnt/us/extensions/clock/countdown", "2027-03-19\n")
+        self.assertTrue(full("FAKE_NOW=$((FAKE_NOW + 7200))"))                                         # "Updated 2 h ago"
+        self.assertTrue(full("lastmin=0629", "")); self.assertTrue(full(":", "draw_all; lastmin=0629; leave_home; open_page weather; : > $BOX/calls\n"))      # left before the new minute was drawn
+        self.assertTrue(full('/bin/sleep 1; touch "$WEATHER"')); self.touch(-60)
+        self.assertTrue(any("fonts/frames" in c for c in self.run_(self.GO + 'show_home ""')[0]))      # a repair
+
+    def test_without_a_screen_to_copy_everything_is_drawn(self):
+        os.remove(self.p("sys/class/graphics/fb0/stride")); calls, _ = self.run_('open_page weather; prepare_page || echo no; leave_home; show_home weather; echo $?')
+        self.assertEqual(self.out, "no\n0"); self.assertGreater(len(calls), 40); self.assertFalse(os.listdir(self.p("tmp/tableclock/pics")))
 
 
 class Tools(ClockTest):         # the stopwatch and the timer
