@@ -1356,7 +1356,10 @@ tool_body() { # the digits and the buttons
 PRESETS="1 5 10 15 30 60"
 view_stopwatch() { tool_head; tool_body stopwatch; tabs stopwatch; }
 view_timer() { tool_head; tool_body timer; tabs timer; }
-tool_again() { tool_body "$VIEW"; refresh 116 0 "$W" 820; }      # after one of its buttons
+tool_again() { # after one of its buttons: at once in black and white; the greys follow when no digits are moving (else with tool_minute)
+  tool_body "$VIEW"; refresh fast 116 0 "$W" 820
+  case $VIEW$SS_$TS in stopwatchon*|timer*on) ;; *) refresh 116 0 "$W" 820;; esac
+}
 tool_minute() { # a new minute: the time above, and the digits once more at full quality, against traces
   VT=$VIEW; tool_head; tool_digits; SHOWNT=$CT; refresh 0 0 "$W" 730
 }
@@ -2216,6 +2219,9 @@ pic_key() { # pic_key VIEW: all that its page depends on; nothing if it is alway
   case $1 in
     weather) load_weather; [ -n "$T" ] && echo "$(date +%Y%m%d%H) $(stale) $(icon "$C") $(cksum < "$WEATHER")";;
     holidays) date +%Y%m%d;;
+    time) echo "$(date +%Y%m%d%H%M) $(cat "$WEATHER" 2>/dev/null | cksum)";;
+    stopwatch) sw_state; [ "$SS_" = off ] && echo "$(date +%Y%m%d%H%M) $SV";;
+    timer) timer_state; [ "$TS" != on ] && echo "$(date +%Y%m%d%H%M) $TS $TV $TM";;
     calendar) cal_month; echo "$(date +%Y%m%d) $CALY $CALM";;
     matches|league:*) case "$LISTSHOWN" in ''|*"|Live|"*) ;; *) echo "$(date +%Y%m%d) $(echo "$LISTSHOWN" | cksum)";; esac;;      # after list_seen
     match:*) _x=${1#*:}; [ -s "$MPAGE-$_x" ] && ! match_on "$_x" && echo "$(date +%Y%m%d) $(next_matches 1 "$_x" | cksum) $(cksum < "$MPAGE-$_x")";;
@@ -2241,17 +2247,22 @@ open_page() { # draw a view, or copy its picture if nothing has changed since
   fi
   LISTREADY=""
 }
-prepare_page() { # on the home screen: make the picture of one page that has none; fails if all are ready
-  _l=""; _m=""; [ "$MATCHES" = off ] || {
-    _m=$(tr '|' ' ' < "$SHOWN" 2>/dev/null); for _v in $_m; do _l="$_l match:$_v"; done; _l="$_l matches"
-    for _v in $MATCHES; do _l="$_l table:$_v"; [ -s "$TABLES-$_v" ] && _l="$_l league:$_v"; done; }
-  for _v in "$PICS"/match:*.key "$PICS"/calendar-*.key; do   # those of other matches and months go
-    _v=${_v%.key}; case " $_m calendar-$(date +%Y)-$(num "$(date +%m)") " in *" ${_v##*match:} "*|*" ${_v##*/} "*) ;; *) rm -f "$_v" "$_v.key";; esac; done
-  for _v in weather holidays countdown calendar $_l; do
+prepare_page() { # on the home screen: make the picture of one page that has none; fails once all are ready
+  [ -n "$PREPQ" ] || prepare_queue
+  while [ -n "$PREPQ" ]; do                       # the pages not yet looked at in this round
     [ -f "$VIEWFLAG" ] && return 1                # a tap goes first
-    make_page "$_v" && return 0
+    _v=${PREPQ%% *}; PREPQ=${PREPQ#* }; make_page "$_v" && return 0
   done
   return 1
+}
+prepare_queue() {
+  PREPQ="weather holidays countdown calendar "; _m=""
+  [ "$MATCHES" = off ] || {
+    _m=$(tr '|' ' ' < "$SHOWN" 2>/dev/null); for _v in $_m; do PREPQ="${PREPQ}match:$_v "; done; PREPQ="${PREPQ}matches "
+    for _v in $MATCHES; do PREPQ="${PREPQ}table:$_v "; [ -s "$TABLES-$_v" ] && PREPQ="${PREPQ}league:$_v "; done; }
+  PREPQ="${PREPQ}time stopwatch timer "           # these every minute
+  for _v in "$PICS"/match:*.key "$PICS"/calendar-*.key; do   # those of other matches and months go
+    _v=${_v%.key}; case " $_m calendar-$(date +%Y)-$(num "$(date +%m)") " in *" ${_v##*match:} "*|*" ${_v##*/} "*) ;; *) rm -f "$_v" "$_v.key";; esac; done
 }
 make_page() { # make_page VIEW: its picture, unless there is one (then it fails); nothing is shown
   page_key "$1"; [ -n "$PK" ] || return 1
@@ -2615,7 +2626,7 @@ while [ ! -f "$STOP" ]; do
     echo "$VIEW" > "$VIEWCUR"
     show_page
     [ -n "$HOMELATE" ] && home_late
-    PREPARE=1; SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
+    PREPARE=1; PREPQ=""; SLIDEAT=$(( $(date +%s) + SLIDE_EVERY ))
         log "view: $VIEW ($(( $(date +%s) - t0 )) s)"
   fi
   tick || continue
@@ -2645,7 +2656,7 @@ while [ ! -f "$STOP" ]; do
   fi
   now=$(date +%H%M)
   if [ "$now" != "$lastmin" ]; then
-    lastmin=$now; MINS=$((MINS + 1)); PREPARE=1
+    lastmin=$now; MINS=$((MINS + 1)); PREPARE=1; PREPQ=""
     date +%s > /tmp/tableclock.alive.$$ && mv /tmp/tableclock.alive.$$ /tmp/tableclock.alive
     watch_over || { for p in $PIDS; do kill "$p" 2>/dev/null; done; exit 1; }      # the watchdog restarts us
     if [ -n "$REDRAW" ]; then REDRAW=""; echo "$VIEW" > "$VIEWFLAG"; VIEW=""; continue; fi

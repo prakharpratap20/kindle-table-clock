@@ -1164,7 +1164,7 @@ class Pictures(ClockTest):      # pages that are ready to be shown
         self.put("standings.json", standings(20)); self.sh("update_tables", config="MATCHES=eng.1"); eng = dict(config="MATCHES=eng.1")
         first, a = self.run_("open_page league:eng.1", **eng); again, b = self.run_("box 0 0 1448 1072 BLACK; open_page league:eng.1", **eng); self.assertEqual(a, b); self.assertGreater(len(first), 100); self.assertLess(len(again), 6)
         self.put("standings.json", standings(18)); self.sh("update_tables", config="MATCHES=eng.1"); self.assertGreater(len(self.run_("open_page league:eng.1", **eng)[0]), 90)
-        for v in ("time", "matches", "story"): self.run_(f"open_page {v}"); self.assertGreater(len(self.run_(f"open_page {v}")[0]), 1, v)
+        for v in ("matches", "story"): self.run_(f"open_page {v}"); self.assertGreater(len(self.run_(f"open_page {v}")[0]), 1, v)
 
     def test_a_page_is_drawn_again_when_something_changed(self):
         drawn = lambda v, **kw: len(self.run_(f"open_page {v}", **kw)[0]) > 1
@@ -1178,7 +1178,7 @@ class Pictures(ClockTest):      # pages that are ready to be shown
 
     def test_pages_are_made_ready_on_the_home_screen(self):
         calls, fb = self.run_('draw_all; cp "$FB" "$BOX/home"; n=0; while prepare_page; do n=$((n + 1)); cmp "$FB" "$BOX/home" || echo differs; done; echo $n')
-        self.assertEqual(self.out, "4"); self.assertFalse([c for c in calls if "|-s" in c])          # nothing was shown
+        self.assertEqual(self.out, "7"); self.assertFalse([c for c in calls if "|-s" in c])          # nothing was shown
         for v in ("weather", "holidays", "calendar", "countdown"): self.assertEqual(self.run_(f"open_page {v}")[0], [], v)
         self.assertEqual(self.run_("prepare_page || echo ready")[0], []); self.assertEqual(self.out, "ready")
 
@@ -1186,7 +1186,7 @@ class Pictures(ClockTest):      # pages that are ready to be shown
         t = epoch("2026-12-31 20:00"); eng = "MATCHES=eng.1"; row = lambda k, h="Leeds", at=t, st="pre": f"{at}|{h}|Everton|true|{st}||||20261231||||1:eng.1|11|22|{k}\n"
         self.put("standings.json", standings(20)); self.put("tmp/tableclock/matches", row(77) + row(78) + row(79)); self.put("tmp/tableclock/matches_ok", str(epoch(self.NOW)))
         for k in (77, 78): self.put(f"summary-{k}.json", summary("pre"))
-        ready = 'n=0; while prepare_page; do n=$((n + 1)); [ "$(cksum < "$FB")" = "$h" ] || echo differs; done; echo $n'; self.run_('update_tables; draw_all; fetch_ahead; h=$(cksum < "$FB")\n' + ready, config=eng); self.assertEqual(self.out, "9")
+        ready = 'n=0; while prepare_page; do n=$((n + 1)); [ "$(cksum < "$FB")" = "$h" ] || echo differs; done; echo $n'; self.run_('update_tables; draw_all; fetch_ahead; h=$(cksum < "$FB")\n' + ready, config=eng); self.assertEqual(self.out, "12")
         for v in ("match:77", "match:78", "matches", "league:eng.1"):
             calls, a = self.run_(f'open_match 77; LISTSHOWN=; rm -f "$LISTED"; open_page {v}; [ "$MPT" ] && echo page; echo "$LISTSHOWN" | grep -c Everton; cat "$LISTED" 2>/dev/null', config=eng); self.assertEqual(calls, [], v)
             self.assertEqual(self.out.split(), {"matches": ["3", "77", "78", "79"], "league:eng.1": ["3"]}.get(v, ["page", "0"])); self.run_(f"draw_view {v}", config=eng); self.assertEqual(self.get("fb"), a, v)      # the very same page
@@ -1205,8 +1205,15 @@ class Pictures(ClockTest):      # pages that are ready to be shown
         calls, fb = self.run_("cal_tap 1400 60; open_page calendar"); self.assertEqual(calls, []); self.assertIn("June 2027", fb)
         os.remove(self.p("tmp/tableclock.calmonth")); self.run_("prepare_page"); self.assertFalse([x for x in os.listdir(self.p("tmp/tableclock/pics")) if x.startswith("calendar-2027")])
 
+    def test_time_stopwatch_and_timer(self):
+        up = 'UPTIME="$BOX/uptime"; '; self.put("uptime", "1000.00 9.0\n"); drawn = lambda v, now=None: len(self.run_(up + f"open_page {v}", now)[0]) > 1
+        for v in ("time", "stopwatch", "timer"): self.assertTrue(drawn(v)); self.assertFalse(drawn(v)); self.assertTrue(drawn(v, "2026-12-31 06:31"), v); self.assertFalse(drawn(v, "2026-12-31 06:31"))
+        for v, states in (("stopwatch", ("off 500", "on 100", "off 0")), ("timer", ("off 3000 5", "on 14000 10", "set 0 15"))):
+            for st in states:
+                self.put("tmp/tableclock." + v, st + "\n"); self.assertTrue(drawn(v), st); self.assertEqual(drawn(v), st.startswith("on"), st)          # while it runs it is always drawn
+
     def test_no_pictures_when_memory_is_short(self):
-        for free, n in ((11000, "0"), (12000, "4")):
+        for free, n in ((11000, "0"), (12000, "7")):
             self.stub("df", f'echo "Filesystem 1K-blocks Used Available Use% Mounted on"; echo "tmpfs 65536 1 {free} 50% /var"'); self.run_("draw_all; n=0; while prepare_page; do n=$((n + 1)); done; echo $n"); self.assertEqual(self.out, n)
 
     def test_page_changes_flash_now_and_then(self):
@@ -1297,6 +1304,10 @@ class Tools(ClockTest):         # the stopwatch and the timer
             self.assertEqual({"-h" in c.args for c in calls if c.kind == "text"}, {not white})
         calls = self.draw('UPTIME="$BOX/uptime"; VIEW=timeup; FLASHAT=0; for i in 1 2 3; do tick; FLASHAT=0; done'); self.assertEqual([c.color for c in calls if c.kind == "box"], ["WHITE", "BLACK", "WHITE"])
         self.assertEqual(self.tap("timeup", 5, 5), "main"); self.assertEqual(self.get(self.TM), "set 0 10\n"); self.assertEqual(self.run_(f"VIEW=main; {tick}"), "0")
+
+    def test_a_button_shows_at_once(self):
+        self.up(1000); n = lambda view: ["DU" in c.args for c in self.draw(f'UPTIME="$BOX/uptime"; sw_state; timer_state; VIEW={view}; tool_again') if c.kind == "box" and "-s" in c.args or c.kind == "refresh"]
+        self.assertEqual(n("stopwatch"), [True, False]); self.assertEqual(n("timer"), [True, False]); self.put(self.SW, "on 9000\n"); self.assertEqual(n("stopwatch"), [True]); self.assertEqual(n("timer"), [True, False]); self.put(self.TM, "on 11000 5\n"); self.assertEqual(n("timer"), [True])
 
     def test_only_what_changed_is_drawn(self):
         self.up(1029); self.put(self.SW, "on 10000\n"); files = lambda calls: [os.path.basename(c.file) for c in calls if c.kind == "image"]
