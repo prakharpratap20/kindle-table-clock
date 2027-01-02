@@ -470,22 +470,33 @@ class Matches(ClockTest):
 
     def test_pages_are_fetched_ahead(self):
         t = epoch("2026-12-31 08:00"); row = lambda k, st="pre": f"{t}|Leeds|Everton|true|{st}||||20261231||||1:eng.1|11|22|{k}\n"; page = lambda k: self.get(f"tmp/tableclock/match-{k}")
+        only = "next_matches() { :; }; "          # just those on the home screen
         for k in (77, 78, 79): self.put(f"summary-{k}.json", summary("pre"))
         self.put(self.FILE, row(77) + row(78) + row(79)); self.put("tmp/tableclock.matches", "77|78|"); urls = lambda: (self.get("urls") or "").count("summary")
-        self.sh("fetch_ahead"); self.assertEqual(urls(), 2); self.assertTrue(page(77) and page(78)); self.assertIsNone(page(79)); self.assertNotIn("Loading...", self.texts(self.draw("draw_view match:77")))
-        self.sh("fetch_ahead", "2026-12-31 06:50"); self.assertEqual(urls(), 2); self.sh("fetch_ahead", "2026-12-31 07:00"); self.assertEqual(urls(), 4)      # every half an hour
+        self.sh(only + "fetch_ahead"); self.assertEqual(urls(), 2); self.assertTrue(page(77) and page(78)); self.assertIsNone(page(79)); self.assertNotIn("Loading...", self.texts(self.draw("draw_view match:77")))
+        self.sh(only + "fetch_ahead", "2026-12-31 06:50"); self.assertEqual(urls(), 2); self.sh(only + "fetch_ahead", "2026-12-31 07:00"); self.assertEqual(urls(), 4)      # every half an hour
         self.assertEqual(page(77).split("\n")[0], str(epoch(self.NOW)))                                                         # the same page: nothing to draw again
-        self.sh("fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 6)                                                  # while it is on
-        self.sh("fetch_ahead; fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 6)                                      # every minute
-        self.sh('echo "79|78|" > "$SHOWN"; fetch_ahead', "2026-12-31 08:10"); self.assertEqual(urls(), 7); self.put("tmp/tableclock.matches", "77|78|")      # others take their turn
+        self.sh(only + "fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 6)                                                  # while it is on
+        self.sh(only + "fetch_ahead; fetch_ahead", "2026-12-31 08:10"); self.assertEqual(urls(), 6)                                      # every minute
+        self.sh(only + 'echo "79|78|" > "$SHOWN"; fetch_ahead', "2026-12-31 08:10"); self.assertEqual(urls(), 7); self.put("tmp/tableclock.matches", "77|78|")      # others take their turn
         for k in (77, 78): self.sh(f"rm -f $MPAGE-{k}*")
-        self.sh("fetch_ahead"); self.sh("fetch_ahead", "2026-12-31 07:00"); self.assertEqual(urls(), 11)
+        self.sh(only + "fetch_ahead"); self.sh(only + "fetch_ahead", "2026-12-31 07:00"); self.assertEqual(urls(), 11)
         wait = lambda k, now: int(self.sh(f"open_match {k}; echo $(( MNEXT > 0 ? MNEXT - $(date +%s) : 0 ))", now))
         self.assertEqual(wait(77, "2026-12-31 07:10"), 3000); self.assertEqual(wait(77, "2026-12-31 07:50"), 0); self.assertTrue(page(77) and page(78))      # shown, and fetched again if it is old
         self.assertEqual(wait(77, "2026-12-31 08:01"), 0); self.assertIsNone(page(77)); self.assertIsNone(self.get("tmp/tableclock/match-77.at"))      # from before the match
         self.put(self.FILE, row(77, "in") + row(78)); self.sh("update_match 77", "2026-12-31 08:30"); self.assertEqual(wait(77, "2026-12-31 08:31"), 0); self.assertTrue(page(77))
         self.assertEqual(wait(79, "2026-12-31 08:33"), 0); self.assertTrue(page(77)); self.put("tmp/tableclock.matches", "78|"); wait(79, "2026-12-31 08:33"); self.assertIsNone(page(77))      # only what is on the home screen is kept
         self.sh("update_match 78", "2026-12-31 07:00"); self.put(self.FILE, row(78, "post")); self.assertEqual(wait(78, "2026-12-31 07:01"), 0); self.assertIsNone(page(78))
+
+    def test_all_listed_matches_are_fetched_ahead(self):
+        t = epoch("2026-12-31 08:00"); row = lambda k: f"{t + k}|Leeds|Everton|true|pre||||20261231||||1:eng.1|11|22|{k}\n"; has = lambda: [k for k in range(70, 80) if self.get(f"tmp/tableclock/match-{k}")]
+        self.put(self.FILE, "".join(map(row, range(70, 80)))); self.put("tmp/tableclock.matches", "70|71|"); self.sh("fetch_ahead"); tried = lambda: (self.get("urls") or "").count("summary")
+        self.assertEqual((has(), tried()), ([], 2))                                                          # nothing comes: it does not go on
+        for k in range(70, 80): self.put(f"summary-{k}.json", summary("pre"))
+        self.sh("fetch_ahead"); self.assertEqual((has(), tried()), (list(range(70, 78)), 10)); self.sh("fetch_ahead"); self.assertEqual(tried(), 10)
+        for k in range(70, 80): os.remove(self.p(f"summary-{k}.json"))
+        self.sh("fetch_ahead", "2026-12-31 07:20"); self.assertEqual((has(), tried()), (list(range(70, 78)), 12))           # nor with old ones
+        self.sh("open_match 75"); self.assertEqual(has(), list(range(70, 78))); self.put("tmp/tableclock.ahead", "72|"); self.sh("open_match 75"); self.assertEqual(has(), [70, 71, 72, 75])
 
     def test_taps_on_matches(self):
         t = epoch("2026-12-31 20:00"); row = lambda h, l: f"{t}|{h}|X|true|pre||||20261231||||{l}\n"

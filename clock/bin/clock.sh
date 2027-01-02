@@ -71,6 +71,7 @@ READAT=/tmp/tableclock.readat            # "STORY PAGE" to show of them; no file
 NEWS_OK=$DIR/news_ok                       # when a news source last answered
 CALMONTH=/tmp/tableclock.calmonth         # the month the calendar shows, if not this one
 LISTED=/tmp/tableclock.listed             # the matches on the page with all matches, in that order
+AHEAD=/tmp/tableclock.ahead               # the matches whose pages are fetched in advance
 NEWPAGES=/tmp/tableclock.newpages         # fetch_ahead -> main loop: there is something new to make ready
 LISTAT=/tmp/tableclock.listat             # when such a page was last compared with the scores
 BEAT=/tmp/tableclock.beat                # + -NAME: when a background loop last went round (see watch_over)
@@ -475,18 +476,18 @@ page_age() { # page_age MATCH-ID -> seconds since its page was fetched; nothing 
   { read -r _at _s < "$MPAGE-$1.at"; } 2>/dev/null && [ -f "$MPAGE-$1" ] && [ "$_s" = "$(match_state "$1")" ] && echo $(( $(date +%s) - _at ))
 }
 open_match() { # open_match MATCH-ID: before its page is shown; sets MID and MNEXT, when to fetch it (again)
-  MID=$1; MNEXT=0; _a=$(page_age "$1"); _keep="|$1|$(cat "$SHOWN" 2>/dev/null)|"
+  MID=$1; MNEXT=0; _a=$(page_age "$1"); _keep="|$1|$(cat "$SHOWN" "$AHEAD" 2>/dev/null)|"
   for x in "$MPAGE"-*; do x=${x%.*}; case $_keep in *"|${x#"$MPAGE"-}|"*) ;; *) rm -f "$x" "$x.at";; esac; done
   if [ -z "$_a" ] || { [ "$_a" -gt 90 ] && match_on "$1"; }; then rm -f "$MPAGE-$1" "$MPAGE-$1.at"            # an old score would be wrong
   elif match_on "$1"; then MNEXT=$(( $(date +%s) - _a + 60 )); elif [ "$_a" -lt 1800 ]; then MNEXT=$(( $(date +%s) - _a + 3600 )); fi
 }
-fetch_ahead() { # the pages of the matches on the home screen, so they open at once; during a match every minute
-  SHWAS=$(cat "$SHOWN" 2>/dev/null)
-  for x in $(echo "$SHWAS" | tr '|' ' '); do
+fetch_ahead() { # the pages of the matches on the home screen and on the page with all matches, so they open at once; during a match every minute
+  SHWAS=$(cat "$SHOWN" 2>/dev/null); next_matches 8 | cut -d'|' -f10 | tr '\n' '|' > "$AHEAD.new"; mv "$AHEAD.new" "$AHEAD"; miss=0
+  for x in $(echo "$SHWAS$(cat "$AHEAD")" | tr '|' ' '); do
     _a=$(page_age "$x"); _l=1700; match_on "$x" && _l=45
     [ -n "$_a" ] && [ "$_a" -lt $_l ] && continue
     update_match "$x" ahead      # its own files: the page may be opened meanwhile
-    touch "$NEWPAGES"
+    _a=$(page_age "$x"); if [ "${_a:-9999}" -lt $_l ]; then touch "$NEWPAGES"; else miss=$((miss + 1)); [ $miss = 2 ] && return; fi      # no internet? The scores come first
   done
 }
 match_on() { # match_on MATCH-ID: has it started, and isn't it over?
@@ -633,9 +634,9 @@ matches_loop() {
         if update_cricket; then cdue=$((now + MATCHES_EVERY)); else cdue=$((now + 600)); fi
       else update_cricket live; fi
     fi
-    fetch_ahead; left=12
-    while [ $left -gt 0 ] && [ ! -f "$STOP" ]; do       # a minute; when other matches take their turn on the home screen, their pages
-      sleep 5; left=$((left - 1)); x=""; { read -r x < "$SHOWN"; } 2>/dev/null; [ "$x" = "$SHWAS" ] || fetch_ahead
+    begun=$now; fetch_ahead
+    while [ $(( $(date +%s) - begun )) -lt 56 ] && [ "$(date +%s)" -ge "$begun" ] && [ ! -f "$STOP" ]; do       # a minute; when other matches take their turn on the home screen, their pages
+      sleep 5; x=""; { read -r x < "$SHOWN"; } 2>/dev/null; [ "$x" = "$SHWAS" ] || fetch_ahead
     done
   done
 }
